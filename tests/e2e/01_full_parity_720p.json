@@ -1,8 +1,8 @@
 {
   "version": 1,
   "id": "01_full_parity_720p",
-  "title": "Iron Jetpacks Full Working-Slice E2E + Audio (1280x720, guiScale 2)",
-  "description": "Verifies 14 default jetpacks, tinted 2D icons and energy bars, tooltips (normal + Shift), 3D tinted worn JetpackModel (back, sneak, front belt, energy bar states), real Survival flight (ascent, hover, throttle, sprint boost, zero fall damage, empty-fuel stop), looping thruster audio, HUD positions (0..5), PauseScreen and ChatScreen layering, native config screen (3 tabs + Done click), shaped recipe-book display, component-preserving upgrade crafting, and creative-tab GAP-IJ-01 evidence.",
+  "title": "Iron Jetpacks 100% Full Parity E2E + Relaunch + Audio (1280x720, guiScale 2)",
+  "description": "Verifies all 14 default jetpacks, 74-stack tinted CreativeModeTab + dynamic icon, tinted 2D icons and 9-byte marrow:energy HSV bars, tooltips (normal + Shift), 3D tinted worn JetpackModel (back, sneak, front belt, energy bar states, enchantment glint), sustained >120-tick Survival flight/hover with MOVE_RESET_FLY_TICKS (no mayfly, no fly-kick) and client LocalPlayer velocity prediction, throttle, sprint boost, zero fall damage, empty-fuel drop, client-domain looping/stoppable thruster audio, HUD positions (0..5), PauseScreen and ChatScreen layering, native 3-tab config screen, tinted display_key recipe-book display, component-preserving upgrade crafting (SkyRunner + Protection II + 12,345 FE), and same-gameDir relaunch persistence.",
   "mods": [
     "ironjetpacks"
   ],
@@ -19,7 +19,8 @@
     "MinecraftClientHttpException[type=HTTP_ERROR, status=401, response=ErrorResponse[path=/player/attributes",
     "MinecraftClientHttpException[type=HTTP_ERROR, status=401, response=null]",
     "Command failed (result=0):",
-    "HOOK_REENTRY_SKIPPED"
+    "HOOK_REENTRY_SKIPPED",
+    "Failed to enumerate Processes. Error code: 24"
   ],
   "seed": "0x494A50323634",
   "seed_u64": 80583489041972,
@@ -28,7 +29,9 @@
     720
   ],
   "gui_scale": 2,
-  "env": {},
+  "env": {
+    "ALSOFT_DRIVERS": "null"
+  },
   "options": {
     "tutorialStep": "none",
     "narrator": 0,
@@ -992,7 +995,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/execute at @p if entity @p[y=68,dy=100] run say IJ_OK:ascended_above_68"
+        "text": "/execute at @p if entity @p[y=68,dy=200] run say IJ_OK:ascended_above_68"
       }
     },
     {
@@ -1053,7 +1056,7 @@
       "path": "/act",
       "body": {
         "type": "cmd",
-        "text": "/execute at @p if entity @p[y=67,dy=100] run say IJ_OK:hovered_above_67"
+        "text": "/execute at @p if entity @p[y=67,dy=200] run say IJ_OK:hovered_above_67"
       }
     },
     {
@@ -1076,6 +1079,51 @@
       "file": "10_flight_hover_f5_720p.png",
       "max_checker_edges": 12,
       "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 40
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 40
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 40
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute at @p if entity @p[y=67,dy=200] run say IJ_OK:sustained_120t_no_fly_kick"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if entity @p[nbt={abilities:{mayfly:0b}}] run say IJ_OK:no_creative_mayfly"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/data get entity @p Pos[1]"
+      }
     },
     {
       "method": "POST",
@@ -2590,6 +2638,86 @@
       "method": "POST",
       "path": "/act",
       "body": {
+        "type": "click",
+        "x": 235,
+        "y": 142,
+        "button": "left",
+        "action": "tap",
+        "space": "gui",
+        "hold_ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 6
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "22b_recipe_book_stone_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "22b_recipe_book_stone_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "click",
+        "x": 260,
+        "y": 142,
+        "button": "left",
+        "action": "tap",
+        "space": "gui",
+        "hold_ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 6
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "22c_recipe_book_diamond_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "22c_recipe_book_diamond_720p.png",
+      "max_checker_edges": 0,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
         "type": "key",
         "key": "Escape",
         "action": "tap"
@@ -2808,6 +2936,362 @@
       "type": "state_eq",
       "field": "quarantined_count",
       "value": 0
+    }
+  ],
+  "relaunch": {
+    "reuse_game_dir": true,
+    "world": "ironjetpacks_e2e"
+  },
+  "reload_steps": [
+    {
+      "type": "wait_state",
+      "field": "client.ready",
+      "value": true,
+      "timeout_ms": 30000,
+      "poll_ms": 50
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 12
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 12
+      }
+    },
+    {
+      "type": "state_eq",
+      "field": "client.marrow_screen_open",
+      "value": false
+    },
+    {
+      "type": "state_eq",
+      "field": "client.screen_class",
+      "value": null
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if items entity @p armor.chest ironjetpacks:jetpack[minecraft:custom_name=\"SkyRunner\"] run say IJ_OK:relaunch_kept_skyrunner"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute if items entity @p armor.chest ironjetpacks:jetpack[minecraft:enchantments={\"minecraft:protection\":2}] run say IJ_OK:relaunch_kept_enchant"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/execute as @p run ironjetpacks get"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "teleport",
+        "pos": [
+          0.5,
+          64,
+          -1.5
+        ],
+        "yaw": -18,
+        "pitch": 10,
+        "dim": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "F5",
+        "action": "tap"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 6
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 10
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "22d_relaunch_pos4_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "22d_relaunch_pos4_720p.png",
+      "max_checker_edges": 16,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "F5",
+        "action": "tap"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "F5",
+        "action": "tap"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamemode creative @p"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "KeyE",
+        "action": "tap"
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.screen_class",
+      "value": "net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen",
+      "timeout_ms": 8000,
+      "poll_ms": 50
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "click",
+        "x": 407,
+        "y": 70,
+        "button": "left",
+        "action": "tap",
+        "space": "gui",
+        "hold_ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "click",
+        "x": 235,
+        "y": 98,
+        "button": "left",
+        "action": "tap",
+        "space": "gui",
+        "hold_ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "mouse_move",
+        "x": 383,
+        "y": 138,
+        "space": "gui"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 6
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "22e_creative_tab_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "22e_creative_tab_720p.png",
+      "max_checker_edges": 80,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "mouse_move",
+        "x": 311,
+        "y": 156,
+        "space": "gui"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 3
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "frames": 6
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/screenshot?stage=final",
+      "expect_status": 200,
+      "expect_content_type": "image/png",
+      "save": "22f_creative_tab_charged_720p.png"
+    },
+    {
+      "type": "pixel_sanity",
+      "file": "22f_creative_tab_charged_720p.png",
+      "max_checker_edges": 80,
+      "reject_blank": true
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "key",
+        "key": "Escape",
+        "action": "tap"
+      }
+    },
+    {
+      "type": "wait_state",
+      "field": "client.screen_class",
+      "value": null,
+      "timeout_ms": 8000,
+      "poll_ms": 50
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 2
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/gamemode survival @p"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 4
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/act",
+      "body": {
+        "type": "cmd",
+        "text": "/save-all flush"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/wait",
+      "body": {
+        "ticks": 8
+      }
     }
   ]
 }

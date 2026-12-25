@@ -176,15 +176,6 @@ pub fn sync_worn_jetpacks(
             }
 
             let prev: Option<WornJetpackKey> = find_worn(cache.entries.view_of(), pid)
-            // Keep the previous valid visual when a freshly queued Blood-range meta_id has not yet drained.
-            let skip_undrained: bool = key.worn && key.meta_id >= 0x8000_0000u32 && key.id_hash == h.id_undefined && prev.is_some()
-            if skip_undrained {
-                if prev is .Some(pk) {
-                    next.push(pk)
-                }
-                i += 1u64
-                continue
-            }
             let changed: bool = force || match prev {
                 .None => key.worn,
                 .Some(pk) => !same_visual(pk, key),
@@ -240,4 +231,82 @@ pub fn spawn_thruster_particles(
     let _ = marrow.Gpu.spawn_client_particle(h.particle_smoke, left, pvel, 0u64, 0u32)
     let _ = marrow.Gpu.spawn_client_particle(h.particle_flame, right, pvel, 0u64, 0u32)
     let _ = marrow.Gpu.spawn_client_particle(h.particle_smoke, right, pvel, 0u64, 0u32)
+}
+
+priv fn push_tab_stack(mut out: Vec<marrow.CreativeTabStack>, item_hash: u64, meta_id: u32, flags: u32) {
+    if out.len() >= marrow.MAX_CREATIVE_TAB_STACKS.to_u64() || item_hash == 0u64 || meta_id == META_ID_INVALID {
+        return
+    }
+    out.push(marrow.CreativeTabStack { item_hash, meta_id, flags })
+}
+
+/// Populates `ironjetpacks:creative_tab` with `strap`, all 4 coils, and every enabled
+/// jetpack's tinted `cell`, `thruster`, `capacitor`, empty `jetpack`, and (for non-creative
+/// tiers with `capacity > 0`) fully charged `jetpack`, plus the dynamic tinted tab icon
+/// (first enabled jetpack, falling back to `strap`, matching upstream `ModCreativeModeTabs`).
+pub fn sync_creative_tab(reg: JetpackRegistry, cfg: Config, h: CachedHashes) -> bool needs { marrow.Ui } {
+    let stacks: Vec<marrow.CreativeTabStack> = Vec.with_capacity<marrow.CreativeTabStack>(5u64 + reg.items.len() * 5u64)
+    push_tab_stack(mut stacks, h.item_strap, 0u32, 0u32)
+    push_tab_stack(mut stacks, h.item_basic_coil, 0u32, 0u32)
+    push_tab_stack(mut stacks, h.item_advanced_coil, 0u32, 0u32)
+    push_tab_stack(mut stacks, h.item_elite_coil, 0u32, 0u32)
+    push_tab_stack(mut stacks, h.item_ultimate_coil, 0u32, 0u32)
+
+    let icon_hash: u64 = h.item_strap
+    let icon_mid: u32 = 0u32
+    let has_icon: bool = false
+
+    let i: u64 = 0u64
+    while i < reg.items.len() {
+        let j: JetpackDef = jetpack_clone(reg.items[i])
+        if !j.disabled {
+            let cell_p: Vec<u8> = encode_component_mcp1_patch(j, .Cell, false)
+            let cell_m: u32 = marrow.Ui.component_intern_client(cell_p.view_of())
+            if cell_m == META_ID_INVALID { return false }
+            push_tab_stack(mut stacks, h.item_cell, cell_m, 0u32)
+
+            let thr_p: Vec<u8> = encode_component_mcp1_patch(j, .Thruster, false)
+            let thr_m: u32 = marrow.Ui.component_intern_client(thr_p.view_of())
+            if thr_m == META_ID_INVALID { return false }
+            push_tab_stack(mut stacks, h.item_thruster, thr_m, 0u32)
+
+            let cap_p: Vec<u8> = encode_component_mcp1_patch(j, .Capacitor, false)
+            let cap_m: u32 = marrow.Ui.component_intern_client(cap_p.view_of())
+            if cap_m == META_ID_INVALID { return false }
+            push_tab_stack(mut stacks, h.item_capacitor, cap_m, 0u32)
+
+            let js_empty: JetpackState = jetpack_state_default()
+            js_empty.id_hash = j.id_hash
+            js_empty.energy = 0i32
+            let jp_p: Vec<u8> = encode_jetpack_mcp1_patch(j, js_empty, cfg.enchantable_jetpacks, true, false)
+            let jp_m: u32 = marrow.Ui.component_intern_client(jp_p.view_of())
+            if jp_m == META_ID_INVALID { return false }
+            push_tab_stack(mut stacks, h.item_jetpack, jp_m, 0u32)
+
+            if !has_icon {
+                icon_hash = h.item_jetpack
+                icon_mid = jp_m
+                has_icon = true
+            }
+
+            if !j.creative && j.capacity > 0i32 {
+                let js_full: JetpackState = jetpack_state_default()
+                js_full.id_hash = j.id_hash
+                js_full.energy = j.capacity
+                let full_p: Vec<u8> = encode_jetpack_mcp1_patch(j, js_full, cfg.enchantable_jetpacks, true, false)
+                let full_m: u32 = marrow.Ui.component_intern_client(full_p.view_of())
+                if full_m == META_ID_INVALID { return false }
+                push_tab_stack(mut stacks, h.item_jetpack, full_m, 0u32)
+            }
+        }
+        i += 1u64
+    }
+
+    marrow.Ui.creative_tab_set_stacks(
+        h.tab_creative,
+        icon_hash,
+        icon_mid,
+        marrow.CREATIVE_TAB_FLAG_REPLACE,
+        stacks.view_of(),
+    )
 }

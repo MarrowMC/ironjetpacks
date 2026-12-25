@@ -1,0 +1,47 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:invar_capacitor",
+  "category": "misc",
+  "group": "ironjetpacks:capacitors",
+  "show_notification": false,
+  "require_non_empty_tags": true,
+  "pattern": [
+    "MEM",
+    "MEM",
+    "MEM"
+  ],
+  "key": {
+    "M": "#c:ingots/invar",
+    "E": "ironjetpacks:cell"
+  },
+  "display_key": {
+    "E": {
+      "id": "ironjetpacks:cell",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            10793641
+          ]
+        },
+        "minecraft:item_name": "Invar Energy Cell",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:invar"
+        }
+      }
+    }
+  },
+  "result": {
+    "id": "ironjetpacks:capacitor",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          10793641
+        ]
+      },
+      "minecraft:item_name": "Invar Capacitor",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:invar"
+      }
+    }
+  }
+}

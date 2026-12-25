@@ -13,6 +13,22 @@
     "M": "#minecraft:planks",
     "E": "ironjetpacks:cell"
   },
+  "display_key": {
+    "E": {
+      "id": "ironjetpacks:cell",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            8611388
+          ]
+        },
+        "minecraft:item_name": "Wood Energy Cell",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:wood"
+        }
+      }
+    }
+  },
   "result": {
     "id": "ironjetpacks:capacitor",
     "components": {

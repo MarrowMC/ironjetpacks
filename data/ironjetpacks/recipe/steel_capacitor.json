@@ -1,0 +1,47 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:steel_capacitor",
+  "category": "misc",
+  "group": "ironjetpacks:capacitors",
+  "show_notification": false,
+  "require_non_empty_tags": true,
+  "pattern": [
+    "MEM",
+    "MEM",
+    "MEM"
+  ],
+  "key": {
+    "M": "#c:ingots/steel",
+    "E": "ironjetpacks:cell"
+  },
+  "display_key": {
+    "E": {
+      "id": "ironjetpacks:cell",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            5658198
+          ]
+        },
+        "minecraft:item_name": "Steel Energy Cell",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:steel"
+        }
+      }
+    }
+  },
+  "result": {
+    "id": "ironjetpacks:capacitor",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          5658198
+        ]
+      },
+      "minecraft:item_name": "Steel Capacitor",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:steel"
+      }
+    }
+  }
+}

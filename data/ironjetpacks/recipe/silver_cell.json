@@ -1,0 +1,32 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:silver_cell",
+  "category": "misc",
+  "group": "ironjetpacks:cells",
+  "show_notification": false,
+  "require_non_empty_tags": true,
+  "pattern": [
+    " R ",
+    "MCM",
+    " R "
+  ],
+  "key": {
+    "M": "#c:ingots/silver",
+    "C": "ironjetpacks:advanced_coil",
+    "R": "#c:dusts/redstone"
+  },
+  "result": {
+    "id": "ironjetpacks:cell",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          9148836
+        ]
+      },
+      "minecraft:item_name": "Silver Energy Cell",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:silver"
+      }
+    }
+  }
+}
