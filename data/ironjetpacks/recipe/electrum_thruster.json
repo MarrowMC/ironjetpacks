@@ -1,0 +1,49 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:electrum_thruster",
+  "category": "misc",
+  "group": "ironjetpacks:thrusters",
+  "show_notification": false,
+  "require_non_empty_tags": true,
+  "pattern": [
+    "MCM",
+    "CEC",
+    "MFM"
+  ],
+  "key": {
+    "M": "#c:ingots/electrum",
+    "C": "ironjetpacks:advanced_coil",
+    "E": "ironjetpacks:cell",
+    "F": "minecraft:furnace"
+  },
+  "display_key": {
+    "E": {
+      "id": "ironjetpacks:cell",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            16184213
+          ]
+        },
+        "minecraft:item_name": "Electrum Energy Cell",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:electrum"
+        }
+      }
+    }
+  },
+  "result": {
+    "id": "ironjetpacks:thruster",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          16184213
+        ]
+      },
+      "minecraft:item_name": "Electrum Thruster",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:electrum"
+      }
+    }
+  }
+}

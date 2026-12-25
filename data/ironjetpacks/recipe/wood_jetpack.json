@@ -15,6 +15,36 @@
     "S": "ironjetpacks:strap",
     "T": "ironjetpacks:thruster"
   },
+  "display_key": {
+    "C": {
+      "id": "ironjetpacks:capacitor",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            8611388
+          ]
+        },
+        "minecraft:item_name": "Wood Capacitor",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:wood"
+        }
+      }
+    },
+    "T": {
+      "id": "ironjetpacks:thruster",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            8611388
+          ]
+        },
+        "minecraft:item_name": "Wood Thruster",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:wood"
+        }
+      }
+    }
+  },
   "result": {
     "id": "ironjetpacks:jetpack",
     "components": {

@@ -13,6 +13,9 @@ pub const RES_NS: str = "ironjetpacks"
 /// Creative tab path (`ironjetpacks:creative_tab`).
 pub const TAB_PATH: str = "creative_tab"
 
+/// Full creative tab registry identifier (`ironjetpacks:creative_tab`).
+pub const TAB_ID: str = "ironjetpacks:creative_tab"
+
 /// Creative tab title translation key.
 pub const TAB_TITLE: str = "itemGroup.ironjetpacks"
 
@@ -94,8 +97,8 @@ pub const GLFW_KEY_PERIOD: u16 = 46u16
 /// Unbound `TBL_KEYBIND` default key code (`0` -> `InputConstants.UNKNOWN`).
 pub const KEY_UNBOUND: u16 = 0u16
 
-/// Base voice-ID tag mixed with `player_id` for looping `ironjetpacks:jetpack` sounds.
-pub const SOUND_VOICE_BASE: u64 = 0x494A_534E_4400_0000u64
+/// Per-mod-slot client voice ID for the local player's looping `ironjetpacks:jetpack` sound.
+pub const CLIENT_JETPACK_VOICE_ID: u64 = 1u64
 
 /// Precomputed `xxh64` identifiers used across hot paths without heap allocation.
 @derive(Copy, Eq)
@@ -170,6 +173,8 @@ pub struct CachedHashes {
     pub recipe_dynamic: u64
     /// `ironjetpacks:undefined` jetpack ID
     pub id_undefined: u64
+    /// `ironjetpacks:creative_tab` creative tab ID
+    pub tab_creative: u64
 }
 
 /// Computes all `CachedHashes` once during initialization.
@@ -211,6 +216,7 @@ pub fn cached_hashes_new() -> CachedHashes {
         chan_s2c: marrow.channel_hash(NET_CHAN_S2C)
         recipe_dynamic: prim.id_hash_full(RECIPE_DYNAMIC_ID)
         id_undefined: prim.id_hash_full("ironjetpacks:undefined")
+        tab_creative: prim.id_hash_full(TAB_ID)
     }
 }
 
@@ -287,8 +293,9 @@ pub fn param_item_lang_key(kind: ParamItemKind) -> str {
     }
 }
 
-/// Returns `true` when `name` is one of the 7 vanilla-material default jetpacks
-/// that ship static shaped-display `marrow:custom_crafting` JSON files.
+/// Returns `true` when `name` is one of the 13 non-creative default jetpacks
+/// that ship static shaped-display `marrow:custom_crafting` JSON files
+/// (the 6 modded-metal tiers declare `require_non_empty_tags: true`).
 @budget(max_heap_allocs: 0)
 pub fn has_static_display_recipes(name: str) -> bool {
     name == "wood"
@@ -298,6 +305,12 @@ pub fn has_static_display_recipes(name: str) -> bool {
         || name == "gold"
         || name == "diamond"
         || name == "emerald"
+        || name == "bronze"
+        || name == "silver"
+        || name == "steel"
+        || name == "electrum"
+        || name == "invar"
+        || name == "platinum"
 }
 
 priv fn make_plain_item(max_stack: u16, category: u8, armor_slot: u8, energy_cap: u64) -> content.ItemDef {

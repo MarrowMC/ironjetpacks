@@ -13,6 +13,22 @@
     "M": "#c:gems/emerald",
     "E": "ironjetpacks:cell"
   },
+  "display_key": {
+    "E": {
+      "id": "ironjetpacks:cell",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            5101945
+          ]
+        },
+        "minecraft:item_name": "Emerald Energy Cell",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:emerald"
+        }
+      }
+    }
+  },
   "result": {
     "id": "ironjetpacks:capacitor",
     "components": {

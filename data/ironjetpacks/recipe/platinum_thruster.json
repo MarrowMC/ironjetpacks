@@ -1,0 +1,49 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:platinum_thruster",
+  "category": "misc",
+  "group": "ironjetpacks:thrusters",
+  "show_notification": false,
+  "require_non_empty_tags": true,
+  "pattern": [
+    "MCM",
+    "CEC",
+    "MFM"
+  ],
+  "key": {
+    "M": "#c:ingots/platinum",
+    "C": "ironjetpacks:elite_coil",
+    "E": "ironjetpacks:cell",
+    "F": "minecraft:furnace"
+  },
+  "display_key": {
+    "E": {
+      "id": "ironjetpacks:cell",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            10938879
+          ]
+        },
+        "minecraft:item_name": "Platinum Energy Cell",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:platinum"
+        }
+      }
+    }
+  },
+  "result": {
+    "id": "ironjetpacks:thruster",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          10938879
+        ]
+      },
+      "minecraft:item_name": "Platinum Thruster",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:platinum"
+      }
+    }
+  }
+}

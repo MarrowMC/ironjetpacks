@@ -1,0 +1,47 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:silver_capacitor",
+  "category": "misc",
+  "group": "ironjetpacks:capacitors",
+  "show_notification": false,
+  "require_non_empty_tags": true,
+  "pattern": [
+    "MEM",
+    "MEM",
+    "MEM"
+  ],
+  "key": {
+    "M": "#c:ingots/silver",
+    "E": "ironjetpacks:cell"
+  },
+  "display_key": {
+    "E": {
+      "id": "ironjetpacks:cell",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            9148836
+          ]
+        },
+        "minecraft:item_name": "Silver Energy Cell",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:silver"
+        }
+      }
+    }
+  },
+  "result": {
+    "id": "ironjetpacks:capacitor",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          9148836
+        ]
+      },
+      "minecraft:item_name": "Silver Capacitor",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:silver"
+      }
+    }
+  }
+}

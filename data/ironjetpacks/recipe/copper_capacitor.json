@@ -13,6 +13,22 @@
     "M": "minecraft:copper_ingot",
     "E": "ironjetpacks:cell"
   },
+  "display_key": {
+    "E": {
+      "id": "ironjetpacks:cell",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            15630939
+          ]
+        },
+        "minecraft:item_name": "Copper Energy Cell",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:copper"
+        }
+      }
+    }
+  },
   "result": {
     "id": "ironjetpacks:capacitor",
     "components": {

@@ -15,6 +15,22 @@
     "E": "ironjetpacks:cell",
     "F": "minecraft:furnace"
   },
+  "display_key": {
+    "E": {
+      "id": "ironjetpacks:cell",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            5101945
+          ]
+        },
+        "minecraft:item_name": "Emerald Energy Cell",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:emerald"
+        }
+      }
+    }
+  },
   "result": {
     "id": "ironjetpacks:thruster",
     "components": {

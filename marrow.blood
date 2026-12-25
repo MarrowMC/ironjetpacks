@@ -6,7 +6,7 @@ Mod {
     version: "0.0.1"
     description: "Customizable FE-powered jetpacks with 14 default tiers, data-driven JSON definitions, hover and throttle controls, 3D tinted worn models, HUD gauge, upgrade crafting, and Accessories back-slot support. Unofficial Marrow port of BlakeBr0/IronJetpacks (26.1.2-9.0.4)."
     side: .Both
-    sdk: "^0.3.7"
+    sdk: "^0.3.8"
     mc: ["26.4.1"]
     license: "MIT"
     icon: "assets/ironjetpacks/icon.png"
@@ -25,6 +25,7 @@ Mod {
     ]
     namespaces: ["ironjetpacks"]
     has_config_screen: true
+    include_c_tags: true
     client_config: [
         "jetpackSounds",
         "jetpackParticles",
@@ -36,7 +37,7 @@ Mod {
         "hud.animationSpeed",
         "hud.showOverChat"
     ]
-    caps: [.Render, .WorldRead, .WorldWrite, .Input, .Hud, .Assets, .Net, .Save]
+    caps: [.Render, .WorldRead, .WorldWrite, .Input, .InputWrite, .Hud, .Assets, .Net, .Save]
     hooks: [
         .Init,
         .Shutdown,

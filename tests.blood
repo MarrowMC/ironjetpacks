@@ -378,7 +378,9 @@ priv fn hot_path_zero_alloc_probe(st: JetpackStats, h: CachedHashes) -> bool {
     let rgb: u32 = energy_bar_rgb(o.new_energy, st.capacity)
     let att: marrow.EntityAttachment = make_jetpack_attachment(h.item_jetpack, 1u32)
     let msg: Option<C2sMsg> = decode_c2s([1u8, 6u8, IN_UP])
-    o.active && bs <= 5u8 && bw <= 13u8 && rgb != 0u32 && att.bone == marrow.ATTACH_BONE_BODY && msg.is_some()
+    let pit: f32 = thruster_sound_pitch(100u8, false)
+    let vol: f32 = thruster_sound_volume(100u8)
+    o.active && bs <= 5u8 && bw <= 13u8 && rgb != 0u32 && att.bone == marrow.ATTACH_BONE_BODY && msg.is_some() && pit == 1.0f32 && vol == 1.0f32
 }
 
 test "hot_paths_zero_heap_allocs" {
@@ -387,4 +389,8 @@ test "hot_paths_zero_heap_allocs" {
     let st: JetpackStats = jetpack_stats_of(iron)
     let h: CachedHashes = cached_hashes_new()
     assert hot_path_zero_alloc_probe(st, h)
+    assert approx(thruster_sound_pitch(100u8, false).to_f64(), 1.0f64, 0.0001f64)
+    assert approx(thruster_sound_pitch(100u8, true).to_f64(), 1.08f64, 0.0001f64)
+    assert approx(thruster_sound_pitch(50u8, false).to_f64(), 0.925f64, 0.0001f64)
+    assert approx(thruster_sound_volume(10u8).to_f64(), 0.73f64, 0.0001f64)
 }

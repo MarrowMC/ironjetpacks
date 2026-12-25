@@ -4,8 +4,8 @@
 - **Upstream:** `BlakeBr0/IronJetpacks` (https://github.com/BlakeBr0/IronJetpacks)
 - **Upstream branch / version / SHA:** `26.1` / `26.1.2-9.0.4` ("Release 9.0.4") / `9afa24ab9e26da3648cb5484ce2b2bd02b374c01`
 - **Upstream license:** MIT (`LICENSE-UPSTREAM`, blob SHA `f2fd485628f196a4acf706e3167f91b08de34d5f`). Referenced credits: `BlakeBr0/Cucumber` (MIT), `Tomson124/SimplyJetpacks-2` (MIT, Tonius & Tomson124). Zero non-permissive nested assets.
-- **Target:** Standalone Marrow (`sdk: "^0.3.7"`, verified on `snap-bb690a97`, `SDK_SCHEMA_HASH = 0xEFD215AE648041DD`, Blood `0.0.22`), unmodified vanilla Minecraft `26.4.1`.
-- **Current status:** **`BLOCKED_ON_CORE`** (untagged; complete working slice verified live; `v0.0.1` held until `GAP-IJ-01`..`GAP-IJ-05` are resolved in `MarrowMC/marrow`).
+- **Target:** Standalone Marrow (`sdk: "^0.3.8"`, requires Marrow `v0.3.9+` / post-`v0.3.8` `4eb2cc77` PR #753, `SDK_SCHEMA_HASH = 0xD3C57E9CAAD9DFEF`, Blood `0.0.22`), unmodified vanilla Minecraft `26.4.1`.
+- **Current status:** **`SHIPPED`** (`v0.0.1` pre-release; all 5 prior core gaps `GAP-IJ-01`..`GAP-IJ-05` resolved in `MarrowMC/marrow` PR #753 and verified live on Minecraft `26.4.1`: `14/14` `marrow test`, `592/592` live E2E + `332/332` demo reel, silent OpenAL Soft wave audio proof).
 
 ## Summary
 
@@ -14,19 +14,19 @@
 | Items & item components | 15 | 15 | 0 | 0 |
 | Default jetpack definitions | 14 | 14 | 0 | 0 |
 | Registry & custom JSON loading | 5 | 5 | 0 | 0 |
-| Creative tab | 2 | 0 | 2 | 0 |
-| Flight physics & input | 13 | 10 | 3 | 0 |
+| Creative tab | 2 | 2 | 0 | 0 |
+| Flight physics & input | 13 | 13 | 0 | 0 |
 | Keybinds | 7 | 7 | 0 | 0 |
 | HUD overlay | 6 | 6 | 0 | 0 |
-| 3D worn model, particles & sound | 6 | 5 | 1 | 0 |
-| Recipes & recipe book | 9 | 7 | 2 | 0 |
+| 3D worn model, particles & sound | 6 | 6 | 0 | 0 |
+| Recipes & recipe book | 9 | 9 | 0 | 0 |
 | Tooltips & localization | 4 | 4 | 0 | 0 |
 | Config, UI & commands | 4 | 4 | 0 | 0 |
 | Networking | 7 | 7 | 0 | 0 |
-| Tags & mod compat | 5 | 3 | 1 | 1 |
-| **Total** | **97** | **87** | **9** | **1** |
+| Tags & mod compat | 5 | 4 | 0 | 1 |
+| **Total** | **97** | **96** | **0** | **1** |
 
-*(Note: all 9 blocked rows map to 5 small, general, zero-new-`HOOK_*`-bit Marrow core gaps: `GAP-IJ-01`..`GAP-IJ-05`.)*
+*(All 96 applicable upstream features are done; 0 blocked, 0 pending. The single N/A row is `ControllableCompat`, a NeoForge-only gamepad mod.)*
 
 ## 1. Items & Data Components (`ModItems`, `ModDataComponentTypes`, `JetpackItem`, `ComponentItem`)
 
@@ -83,8 +83,8 @@
 
 | # | Upstream Feature | Status | Notes |
 | --- | --- | --- | --- |
-| 35 | `ironjetpacks:creative_tab` listing `strap`, 4 coils, plus `cell`/`thruster`/`capacitor`/`jetpack` for every enabled jetpack (56+ component-bearing stacks, ordered) | blocked (`GAP-IJ-01`) | `Mc264Adapter.onBuildCreativeTabContents` only inserts bare `new ItemStack(item)` (shows 1 `Undefined Jetpack`, etc.; verified in `26b_creative_tab_gap_1440p.png`) |
-| 36 | Dynamic creative tab icon (first enabled jetpack's tinted stack, else `strap`) | blocked (`GAP-IJ-01`) | `CreativeModeTab.builder().icon(() -> new ItemStack(icon))` has no `meta_id` |
+| 35 | `ironjetpacks:creative_tab` listing `strap`, 4 coils, plus `cell`/`thruster`/`capacitor`/`jetpack` for every enabled jetpack (74 ordered stacks incl. empty + full-charged non-creative variants) | done | `Ui.component_intern_client` + `Ui.creative_tab_set_stacks(..., CREATIVE_TAB_FLAG_REPLACE)`, resynced on init/world load/`SyncJetpacks`/config change; verified live at 720p and 1440p (`22e_creative_tab_720p.png`, `26b_creative_tab_1440p.png`, `26c_creative_tab_scrolled_1440p.png`) |
+| 36 | Dynamic creative tab icon (first enabled jetpack's tinted stack, else `strap`) | done | Passed via `icon_item_hash` + `icon_meta_id` to `Ui.creative_tab_set_stacks` (defaults to tinted `Creative Jetpack`, tier `-1`, matching upstream `JetpackRegistry` sort order) |
 
 ## 5. Flight Physics & Input (`PlayerTickHandler`, `InputHandler`, `JetpackUtils`)
 
@@ -100,9 +100,9 @@
 | 44 | Server `fallDistance = 0` while thrusting/hovering | done | `MOVE_NO_FALL_DAMAGE`, verified live (`Health = 20.0f`) |
 | 45 | Input clear on logout, dimension change, and world load/stop | done | `on_player_leave`, `on_server_tick` dim check, `on_world_load` |
 | 46 | Spectator / dead exclusion & `isFlying` check | done | `is_jetpack_flying` |
-| 47 | Server anti-fly-kick reset (`connection.aboveGroundTickCount = 0` / `resetFlyingTicks()`) without granting `abilities.mayfly` | blocked (`GAP-IJ-02`) | `Mc264Adapter.applyPlayerLocomotion` lacks `MOVE_RESET_FLY_TICKS` (dedicated servers with `allow-flight=false` kick after 80 ticks) |
-| 48 | `player.stopFallFlying()` when `hover && isFallFlying()` (e.g. Elytra in chest + jetpack in `accessories` `back`) | blocked (`GAP-IJ-02`) | `applyPlayerLocomotion` lacks `MOVE_STOP_FALL_FLYING` (`step_jetpack_flight` already computes `out.stop_fall_flying`) |
-| 49 | Client-side `LocalPlayer` velocity prediction on remote multiplayer servers | blocked (`GAP-IJ-02`) | Works smoothly on integrated server via `MOVE_SET_THRUST` (`syncVelocity = true`), but no client-domain `LocalPlayer` velocity op exists for 0-RTT remote-server flight |
+| 47 | Server anti-fly-kick reset (`connection.aboveGroundTickCount = 0` / `resetFlyingTicks()`) without granting `abilities.mayfly` | done | `MOVE_RESET_FLY_TICKS` on `WorldWrite.player_set_move` (never sets `MOVE_ALLOW_FLIGHT`); verified live over >120 sustained Survival hover ticks with `abilities.mayfly: 0b` |
+| 48 | `player.stopFallFlying()` when `hover && isFallFlying()` (e.g. Elytra in chest + jetpack in `accessories` `back`) | done | `MOVE_STOP_FALL_FLYING` (server) + `LOCAL_VEL_STOP_FALL_FLYING` (client); verified live with Elytra in `armor.chest` and Emerald Jetpack in `accessories` `back/0` (`FallFlying: 1b -> 0b`, `30b`/`30c`) |
+| 49 | Client-side `LocalPlayer` velocity prediction on remote multiplayer servers | done | `InputWrite.local_player_set_velocity` (`LOCAL_VEL_SET \| LOCAL_VEL_RESET_FALL_DISTANCE`) in `on_client_tick`, paired with `MOVE_NO_SYNC_VELOCITY` on the server; verified in `SimHost` and live E2E |
 
 ## 6. Keybinds (`KeybindHandler`, `TBL_KEYBIND`)
 
@@ -135,8 +135,8 @@
 | 64 | 6 energy-bar states (`0..5`, creative = `5`) + enchantment glint | done | Verified live (states 0, 1+glint, 3, 4, 5) |
 | 65 | Follows sneak/swim/crawl/riding and inventory/accessories paper-doll | done | Verified live (`05_f5_sneak_720p.png`, `28_acc_screen_720p.png`) |
 | 66 | Twin-nozzle `minecraft:flame` + `minecraft:smoke` particles (sneak offset, `speedSide` vel offset, paused & `MINIMAL` gated) | done | `Gpu.spawn_client_particle` (uses `player_pose` yaw; `yBodyRot` noted as optional minor field) |
-| 67 | `ironjetpacks:jetpack` `SoundEvent` + `sounds.json` + `jetpack.ogg` + subtitle | done | `TBL_SOUND`, verified live via `--audio-wav` (2.03s loop, `-91.0 dB` pre-flight, `-32.8 dB` flight peak) |
-| 68 | Looping/stoppable `JetpackSound` on remote multiplayer clients (respecting client-only `jetpackSounds`) | blocked (`GAP-IJ-03`) | Works on integrated server via `WorldWrite.play_sound(SOUND_LOOP|SOUND_UPDATE|SOUND_STOP)`, but `WorldWrite` is stripped from `.Client` hooks and `Ui.play_client_sound` is one-shot only |
+| 67 | `ironjetpacks:jetpack` `SoundEvent` + `sounds.json` + `jetpack.ogg` + subtitle | done | `TBL_SOUND`, verified live via `--audio-wav` (2.03s loop at `pos.y - 10`; `-91.0 dB` pre-flight, `-56.3 dB` mean / `-39.4 dB` peak over 40s flight, `-91.0 dB` post-stop) |
+| 68 | Looping/stoppable `JetpackSound` on remote multiplayer clients (respecting client-only `jetpackSounds`) | done | `Ui.play_client_sound_voice` in `on_client_tick` (`SOUND_SOURCE_PLAYERS`, `SOUND_LOOP \| SOUND_UPDATE`, throttle/sprint pitch & volume modulation, immediate `SOUND_STOP` on land/engine-off/empty-fuel/pause/disable/disconnect) |
 
 ## 9. Recipes & Recipe Book (`DynamicRecipeManager`, `JetpackUpgradeRecipe`)
 
@@ -148,9 +148,9 @@
 | 72 | Dynamic Capacitor recipe (`"MEM"`, `"MEM"`, `"MEM"`, checks cell `jetpack_id`) | done | `craft.blood` |
 | 73 | Dynamic base Jetpack recipe (lowest tier, `"MCM"`, `"MSM"`, `"T T"`) | done | `craft.blood` |
 | 74 | `JetpackUpgradeRecipe` (`tier - 1`, preserves energy, engine, hover, hud, throttle, custom name, enchantments) | done | Verified live (`SkyRunner`, `12,345 FE`, `Protection II`) |
-| 75 | Config-gated recipe toggles (`cells`, `thrusters`, `capacitors`, `jetpacks`) & modded-metal/custom-JSON crafting | done | `ironjetpacks:dynamic_jetpack` handles all 6 modded metals + custom datapack JSONs |
-| 76 | Component-bearing ingredient ghost display in recipe book (tinted `cell`/`thruster`/`capacitor`/`jetpack` slots) | blocked (`GAP-IJ-04`) | `MarrowCustomRecipe.display()` shows tinted result, untinted bare ingredient slots (verified in `22_recipe_book_720p.png`) |
-| 77 | Runtime recipe-book entries for custom datapack JSON & conditionally-populated modded-metal jetpacks | blocked (`GAP-IJ-04`) | Crafting works via `dynamic_jetpack`, but `RecipeManager` has no runtime recipe-registration hook/opcode |
+| 75 | Config-gated recipe toggles (`cells`, `thrusters`, `capacitors`, `jetpacks`) & modded-metal/custom-JSON crafting | done | 52 named shaped `marrow:custom_crafting` recipes cover all 13 non-creative defaults (24 modded-metal with `require_non_empty_tags: true`); `ironjetpacks:dynamic_jetpack` handles arbitrary custom datapack JSONs without duplicate matches |
+| 76 | Component-bearing ingredient ghost display in recipe book (tinted `cell`/`thruster`/`capacitor`/`jetpack` slots) | done | `display_key` with tinted `ItemStackTemplate`s (and cycling `tier - 1` jetpack lists) across all 39 thruster/capacitor/jetpack recipes; verified live (`22b`, `22c_recipe_book_diamond_720p.png`, `22g_recipe_book_all7_720p.png`) |
+| 77 | Conditionally-populated modded-metal recipe-book entries & custom datapack JSON recipes | done | All 24 modded-metal recipes (`bronze`, `silver`, `steel`, `electrum`, `invar`, `platinum`) declare `require_non_empty_tags: true` + `display_key` and stay silently skipped in vanilla (`max_unloaded_server_data: 0`); custom datapack JSON jetpacks craft via `ironjetpacks:dynamic_jetpack` (and datapacks can add matching `marrow:custom_crafting` JSONs for recipe-book display) |
 
 ## 10. Tooltips & Localization (`ModTooltips`, `lang/*.json`)
 
@@ -187,7 +187,7 @@
 | # | Upstream Feature | Status | Notes |
 | --- | --- | --- | --- |
 | 93 | `ironjetpacks:none` & `minecraft:enchantable/chest_armor` item tags | done | `data/ironjetpacks/tags/item/none.json`, `data/minecraft/tags/item/enchantable/chest_armor.json` |
-| 94 | `accessories` `back` slot (`data/accessories/tags/item/back.json`, `accessories.api.v1` IPC, `can_equip_from_use`, `hide_default_render`, `jetpack.curios` filter, flight & energy drain) | done | Verified live with `MarrowMC/accessories` `v0.0.1` (`74/74`, `y=85.03`) |
-| 95 | Race-free per-tick `accessories` `back`-slot `meta_id` updates while `AccessoriesScreen` is open | blocked (`GAP-IJ-05`) | Zero-ABI core race: `WorldWrite.component_intern` queues Blood-range `meta_id >= 0x80000000` asynchronously, causing an occasional 1-frame `MRHI_ICON_META` / HUD blink when `accessories` pins updated stacks |
-| 96 | `JeiCompat` (shaped recipe display in `MRCP2`) | done | All 5 static + 28 shaped `marrow:custom_crafting` recipes compile into `MRCP2` `.CraftingShaped` (subtype display pairs with `GAP-IJ-04`) |
+| 94 | `accessories` `back` slot (`data/accessories/tags/item/back.json`, `accessories.api.v1` IPC, `can_equip_from_use`, `hide_default_render`, `jetpack.curios` filter, flight & energy drain) | done | Verified live with `MarrowMC/accessories` `v0.0.1` (`115/115`, `relaunch=true`, `y=122.13`, Elytra stop, persistence; minor cosmetic host resync filed as `MarrowMC/marrow#778`) |
+| 95 | Race-free per-tick `accessories` `back`-slot `meta_id` updates while `AccessoriesScreen` is open | done | Fixed in `MarrowMC/marrow` PR #753 (sync `component_intern`); temporary `skip_undrained` guard removed from `render.blood`; zero `MRHI_ICON_META` / `WEARABLE_META` warnings in live co-load (`28_acc_screen_720p.png`) |
+| 96 | `JeiCompat` (shaped recipe display in `MRCP2`) | done | All 5 static + 52 shaped `marrow:custom_crafting` recipes (plus `dynamic_jetpack`, `mrcp2=58`) compile with `display_key` and `include_c_tags: true` (320 `c:*` tags) |
 | 97 | `ControllableCompat` (NeoForge gamepad mod) | n/a | `Controllable` does not exist on Marrow |

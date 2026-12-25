@@ -409,8 +409,6 @@ pub struct PlayerFlightEntry {
     pub last_dim: i32
     /// Whether `last_dim` has been initialized.
     pub has_dim: bool
-    /// Whether a looping `ironjetpacks:jetpack` voice is currently active for this player.
-    pub sound_playing: bool
     /// Whether a `set_player_slot(38)` write is awaiting host-mirror echo.
     pub has_pending_chest: bool
     /// Tick when the pending chest echo guard expires.
@@ -437,7 +435,6 @@ pub fn player_flight_entry_new(player_id: u32) -> PlayerFlightEntry {
         inputs: 0u8
         last_dim: 0i32
         has_dim: false
-        sound_playing: false
         has_pending_chest: false
         pending_until_tick: 0u64
         pending_old_meta: 0u32
@@ -490,6 +487,24 @@ pub fn remove_player_entry(mut entries: Vec<PlayerFlightEntry>, player_id: u32) 
     }
     let _ = entries.pop() ?? removed
     .Some(removed)
+}
+
+/// Computes the looping thruster sound pitch multiplier from throttle (`0..=100`) and sprint state.
+/// Returns exact `1.0` at 100% throttle without sprinting, gently dropping toward `0.85` at lower
+/// throttle and rising by `+0.08` during sprint boost.
+@budget(max_heap_allocs: 0)
+pub fn thruster_sound_pitch(throttle_pct: u8, sprinting: bool) -> f32 {
+    let tp: u8 = if throttle_pct > 100u8 { 100u8 } else { throttle_pct }
+    let base: f32 = 0.85f32 + 0.15f32 * (tp.to_f32() / 100.0f32)
+    if sprinting { base + 0.08f32 } else { base }
+}
+
+/// Computes the looping thruster sound volume multiplier from throttle (`0..=100`).
+/// Returns exact `1.0` at 100% throttle and stays audible (`>= 0.70`) at minimum throttle.
+@budget(max_heap_allocs: 0)
+pub fn thruster_sound_volume(throttle_pct: u8) -> f32 {
+    let tp: u8 = if throttle_pct > 100u8 { 100u8 } else { throttle_pct }
+    0.70f32 + 0.30f32 * (tp.to_f32() / 100.0f32)
 }
 
 /// Deterministic xorshift64* PRNG step returning a float in `[-0.05, +0.05)` for particle jitter.

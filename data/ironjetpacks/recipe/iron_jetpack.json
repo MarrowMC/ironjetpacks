@@ -15,6 +15,74 @@
     "J": "ironjetpacks:jetpack",
     "T": "ironjetpacks:thruster"
   },
+  "display_key": {
+    "C": {
+      "id": "ironjetpacks:capacitor",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            14211288
+          ]
+        },
+        "minecraft:item_name": "Iron Capacitor",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:iron"
+        }
+      }
+    },
+    "J": [
+      {
+        "id": "ironjetpacks:jetpack",
+        "components": {
+          "minecraft:custom_model_data": {
+            "strings": [
+              "0"
+            ],
+            "colors": [
+              8355711
+            ]
+          },
+          "minecraft:item_name": "Stone Jetpack",
+          "minecraft:custom_data": {
+            "ironjetpacks_id": "ironjetpacks:stone"
+          },
+          "minecraft:unbreakable": {}
+        }
+      },
+      {
+        "id": "ironjetpacks:jetpack",
+        "components": {
+          "minecraft:custom_model_data": {
+            "strings": [
+              "0"
+            ],
+            "colors": [
+              15630939
+            ]
+          },
+          "minecraft:item_name": "Copper Jetpack",
+          "minecraft:custom_data": {
+            "ironjetpacks_id": "ironjetpacks:copper"
+          },
+          "minecraft:unbreakable": {}
+        }
+      }
+    ],
+    "T": {
+      "id": "ironjetpacks:thruster",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            14211288
+          ]
+        },
+        "minecraft:item_name": "Iron Thruster",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:iron"
+        }
+      }
+    }
+  },
   "result": {
     "id": "ironjetpacks:jetpack",
     "components": {

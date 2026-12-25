@@ -15,6 +15,74 @@
     "J": "ironjetpacks:jetpack",
     "T": "ironjetpacks:thruster"
   },
+  "display_key": {
+    "C": {
+      "id": "ironjetpacks:capacitor",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            5101945
+          ]
+        },
+        "minecraft:item_name": "Emerald Capacitor",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:emerald"
+        }
+      }
+    },
+    "J": [
+      {
+        "id": "ironjetpacks:jetpack",
+        "components": {
+          "minecraft:custom_model_data": {
+            "strings": [
+              "0"
+            ],
+            "colors": [
+              5043424
+            ]
+          },
+          "minecraft:item_name": "Diamond Jetpack",
+          "minecraft:custom_data": {
+            "ironjetpacks_id": "ironjetpacks:diamond"
+          },
+          "minecraft:unbreakable": {}
+        }
+      },
+      {
+        "id": "ironjetpacks:jetpack",
+        "components": {
+          "minecraft:custom_model_data": {
+            "strings": [
+              "0"
+            ],
+            "colors": [
+              10938879
+            ]
+          },
+          "minecraft:item_name": "Platinum Jetpack",
+          "minecraft:custom_data": {
+            "ironjetpacks_id": "ironjetpacks:platinum"
+          },
+          "minecraft:unbreakable": {}
+        }
+      }
+    ],
+    "T": {
+      "id": "ironjetpacks:thruster",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            5101945
+          ]
+        },
+        "minecraft:item_name": "Emerald Thruster",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:emerald"
+        }
+      }
+    }
+  },
   "result": {
     "id": "ironjetpacks:jetpack",
     "components": {

@@ -15,6 +15,22 @@
     "E": "ironjetpacks:cell",
     "F": "minecraft:furnace"
   },
+  "display_key": {
+    "E": {
+      "id": "ironjetpacks:cell",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            5043424
+          ]
+        },
+        "minecraft:item_name": "Diamond Energy Cell",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:diamond"
+        }
+      }
+    }
+  },
   "result": {
     "id": "ironjetpacks:thruster",
     "components": {

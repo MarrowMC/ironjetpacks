@@ -1,0 +1,32 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:platinum_cell",
+  "category": "misc",
+  "group": "ironjetpacks:cells",
+  "show_notification": false,
+  "require_non_empty_tags": true,
+  "pattern": [
+    " R ",
+    "MCM",
+    " R "
+  ],
+  "key": {
+    "M": "#c:ingots/platinum",
+    "C": "ironjetpacks:elite_coil",
+    "R": "#c:dusts/redstone"
+  },
+  "result": {
+    "id": "ironjetpacks:cell",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          10938879
+        ]
+      },
+      "minecraft:item_name": "Platinum Energy Cell",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:platinum"
+      }
+    }
+  }
+}

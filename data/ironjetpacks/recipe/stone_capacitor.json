@@ -13,6 +13,22 @@
     "M": "#c:stones",
     "E": "ironjetpacks:cell"
   },
+  "display_key": {
+    "E": {
+      "id": "ironjetpacks:cell",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            8355711
+          ]
+        },
+        "minecraft:item_name": "Stone Energy Cell",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:stone"
+        }
+      }
+    }
+  },
   "result": {
     "id": "ironjetpacks:capacitor",
     "components": {

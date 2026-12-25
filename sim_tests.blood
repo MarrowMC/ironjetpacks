@@ -129,13 +129,29 @@ test "simhost_crafting_and_upgrade_preserves_components" {
         let cell_grid: [marrow.StackHandle; 9] = [empty, rs, empty, pl, bc, pl, empty, rs, empty]
         assert match_craft_recipe(reg, cfg, h, prim.id_hash_full("ironjetpacks:wood_cell"), 3u8, 3u8, cell_grid).is_some()
 
-        // Modded-metal bronze cell via `ironjetpacks:dynamic_jetpack` (tier 2 -> advanced coil).
+        // Modded-metal bronze cell via its named `require_non_empty_tags` recipe (tier 2 -> advanced coil).
         let br_grid: [marrow.StackHandle; 9] = [empty, rs, empty, br_i, ac, br_i, empty, rs, empty]
-        let m_br_opt: Option<CraftMatch> = match_craft_recipe(reg, cfg, h, h.recipe_dynamic, 3u8, 3u8, br_grid)
+        let m_br_opt: Option<CraftMatch> = match_craft_recipe(reg, cfg, h, prim.id_hash_full("ironjetpacks:bronze_cell"), 3u8, 3u8, br_grid)
         assert m_br_opt.is_some()
         if m_br_opt is .Some(m_br) {
             assert reg.items[m_br.jetpack_idx].id_hash == bronze.id_hash && m_br.kind == .Cell
         }
+        // Not duplicated by `ironjetpacks:dynamic_jetpack`.
+        assert match_craft_recipe(reg, cfg, h, h.recipe_dynamic, 3u8, 3u8, br_grid).is_none()
+
+        // Custom datapack JSON jetpack (tier 6, `minecraft:nether_star`) via `ironjetpacks:dynamic_jetpack`.
+        let reg_c: JetpackRegistry = registry_clone(reg)
+        let ns_def: JetpackDef = make_jetpack_def(
+            "nether_star", 6i32, 0xFF55AAu32, 6i32, 20i32, "minecraft:nether_star",
+            false, false, RARITY_RARE, 2.0f32, 0.1f32, true,
+            100_000_000i32, 1200i32, 1.2f64, 0.2f64, 0.25f64, 0.5f64, 0.3f64, 0.0f64, 2.2f64, 1.6f64, 4.5f64,
+        )
+        assert registry_register(mut reg_c, ns_def)
+        let ns_i: marrow.StackHandle = make_stack_handle(prim.id_hash_full("minecraft:nether_star"), 1u32, 0u32)
+        let uc: marrow.StackHandle = make_stack_handle(h.item_ultimate_coil, 1u32, 0u32)
+        let ns_grid: [marrow.StackHandle; 9] = [empty, rs, empty, ns_i, uc, ns_i, empty, rs, empty]
+        let m_ns: Option<CraftMatch> = match_craft_recipe(reg_c, cfg, h, h.recipe_dynamic, 3u8, 3u8, ns_grid)
+        assert m_ns.is_some()
 
         // Disabled `recipe_cells` blocks crafting.
         let cfg_off: Config = cfg
@@ -253,6 +269,118 @@ test "simhost_client_particles_hud_and_config_screen" {
 
         // World reload clears config screen state (no ghost screen).
         on_world_load()
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "simhost_creative_tab_variants_and_resync" {
+    let sim = marrow.sim_new()
+    sim_setup(sim, 1u32, marrow.GAME_MODE_CREATIVE)
+    let h: CachedHashes = cached_hashes_new()
+
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+        on_client_tick()
+
+        // 5 static (strap + 4 coils) + 14 * 4 (cell, thruster, capacitor, empty/creative jetpack) + 13 charged = 74.
+        let (tab_cnt, stack_cnt, icon_h, icon_m, repl): (u64, u64, u64, u32, bool) =
+            std.sync.Shared.with_mutex<marrow.SimState, (u64, u64, u64, u32, bool)>(sim, |mut st: marrow.SimState| -> (u64, u64, u64, u32, bool) {
+                let n: u64 = st.client_media.creative_tabs.len()
+                if n == 0u64 { return (0u64, 0u64, 0u64, 0u32, false) }
+                let ov = st.client_media.creative_tabs[0u64]
+                (n, ov.stacks.len(), ov.icon_item_hash, ov.icon_meta_id, ov.replace_base)
+            })
+        assert tab_cnt == 1u64
+        assert stack_cnt == 74u64
+        assert icon_h == h.item_jetpack && icon_m != 0u32 && icon_m != META_ID_INVALID
+        assert repl
+
+        // SyncJetpacks with 1 custom non-creative jetpack updates tab to 5 + 5 = 10 stacks.
+        let one: Vec<JetpackDef> = Vec.new<JetpackDef>()
+        one.push(registry_get(registry_default(), prim.id_hash_full("ironjetpacks:iron")))
+        let pkt: Vec<u8> = encode_s2c_sync_jetpacks(one.view_of()) ?? Vec.new<u8>()
+        marrow.sim_push_packet(sim, h.chan_s2c, 0u32, pkt.view_of())
+        on_net_s2c()
+        on_client_tick()
+        let new_cnt: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 {
+            st.client_media.creative_tabs[0u64].stacks.len()
+        })
+        assert new_cnt == 10u64
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "simhost_flight_flags_prediction_and_client_voice_lifecycle" {
+    let sim = marrow.sim_new()
+    sim_setup(sim, 1u32, marrow.GAME_MODE_SURVIVAL)
+    let h: CachedHashes = cached_hashes_new()
+    let reg: JetpackRegistry = registry_default()
+    let iron: JetpackDef = registry_get(reg, prim.id_hash_full("ironjetpacks:iron"))
+
+    // Airborne, fall-flying (elytra) + hovering jetpack at 50% throttle.
+    let vit: marrow.PlayerVitals = marrow.player_vitals_empty()
+    vit.health = 20.0f32
+    vit.max_health = 20.0f32
+    vit.game_mode = marrow.GAME_MODE_SURVIVAL
+    vit.flags = marrow.PLAYER_FLAG_FALL_FLYING
+    marrow.sim_set_player_vitals(sim, 1u32, .Some(vit))
+
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+
+        let js: JetpackState = JetpackState {
+            id_hash: iron.id_hash, energy: 10_000i32, engine: true, hover: true, hud: true,
+            throttle_pct: 50u8, has_mcp1_id: true, enchanted: false,
+        }
+        let mid: u32 = write_jetpack_meta(0u32, iron, js, false, true, false) ?? META_ID_INVALID
+        assert marrow.WorldWrite.set_player_slot(1u32, SLOT_CHESTPLATE, make_stack_handle(h.item_jetpack, 1u32, mid))
+
+        // Server tick sets RESET_FLY_TICKS, STOP_FALL_FLYING, NO_FALL_DAMAGE, SET_THRUST, NO_SYNC_VELOCITY (never ALLOW_FLIGHT!).
+        on_server_tick()
+        let mf: u32 = std.sync.Shared.with_mutex<marrow.SimState, u32>(sim, |mut st: marrow.SimState| -> u32 {
+            st.players[0u64].move_flags
+        })
+        let want_mf: u32 = marrow.MOVE_SET_THRUST | marrow.MOVE_NO_FALL_DAMAGE | marrow.MOVE_RESET_FLY_TICKS | marrow.MOVE_NO_SYNC_VELOCITY | marrow.MOVE_STOP_FALL_FLYING
+        assert mf == want_mf
+        assert (mf & marrow.MOVE_ALLOW_FLIGHT) == 0u32
+
+        // Client tick predicts velocity, stops fall-flying, and starts looping modulated voice.
+        on_client_tick()
+        let (vcnt, vloop, vpit, lvf, sff): (u64, bool, f32, u32, u64) =
+            std.sync.Shared.with_mutex<marrow.SimState, (u64, bool, f32, u32, u64)>(sim, |mut st: marrow.SimState| -> (u64, bool, f32, u32, u64) {
+                let n: u64 = st.client_media.voices.len()
+                let lp: bool = if n > 0u64 { st.client_media.voices[0u64].looping } else { false }
+                let pt: f32 = if n > 0u64 { st.client_media.voices[0u64].pitch } else { 0.0f32 }
+                (n, lp, pt, st.client_media.local_vel_flags, st.client_media.stop_fall_flying_count)
+            })
+        assert vcnt == 1u64 && vloop
+        assert vpit > 0.92f32 && vpit < 0.93f32
+        assert (lvf & marrow.LOCAL_VEL_SET) != 0u32
+        assert (lvf & marrow.LOCAL_VEL_STOP_FALL_FLYING) != 0u32
+        assert sff == 1u64
+
+        // Landing stops the looping client voice immediately!
+        let gvit: marrow.PlayerVitals = vit
+        gvit.flags = marrow.PLAYER_FLAG_ON_GROUND
+        marrow.sim_set_player_vitals(sim, 1u32, .Some(gvit))
+        on_client_tick()
+        let vcnt_landed: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 {
+            st.client_media.voices.len()
+        })
+        assert vcnt_landed == 0u64
+
+        // Airborne again -> voice restarts; pause -> voice stops immediately!
+        marrow.sim_set_player_vitals(sim, 1u32, .Some(vit))
+        on_client_tick()
+        assert std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 { st.client_media.voices.len() }) == 1u64
+        marrow.sim_set_paused(sim, true)
+        on_client_tick()
+        assert std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut st: marrow.SimState| -> u64 { st.client_media.voices.len() }) == 0u64
+
         on_shutdown()
     }
     marrow.sim_close(move sim)

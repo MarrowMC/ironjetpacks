@@ -1,0 +1,123 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:invar_jetpack",
+  "category": "equipment",
+  "group": "ironjetpacks:jetpacks",
+  "show_notification": false,
+  "require_non_empty_tags": true,
+  "pattern": [
+    "MCM",
+    "MJM",
+    "T T"
+  ],
+  "key": {
+    "M": "#c:ingots/invar",
+    "C": "ironjetpacks:capacitor",
+    "J": "ironjetpacks:jetpack",
+    "T": "ironjetpacks:thruster"
+  },
+  "display_key": {
+    "C": {
+      "id": "ironjetpacks:capacitor",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            10793641
+          ]
+        },
+        "minecraft:item_name": "Invar Capacitor",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:invar"
+        }
+      }
+    },
+    "J": [
+      {
+        "id": "ironjetpacks:jetpack",
+        "components": {
+          "minecraft:custom_model_data": {
+            "strings": [
+              "0"
+            ],
+            "colors": [
+              14211288
+            ]
+          },
+          "minecraft:item_name": "Iron Jetpack",
+          "minecraft:custom_data": {
+            "ironjetpacks_id": "ironjetpacks:iron"
+          },
+          "minecraft:unbreakable": {}
+        }
+      },
+      {
+        "id": "ironjetpacks:jetpack",
+        "components": {
+          "minecraft:custom_model_data": {
+            "strings": [
+              "0"
+            ],
+            "colors": [
+              14325817
+            ]
+          },
+          "minecraft:item_name": "Bronze Jetpack",
+          "minecraft:custom_data": {
+            "ironjetpacks_id": "ironjetpacks:bronze"
+          },
+          "minecraft:unbreakable": {}
+        }
+      },
+      {
+        "id": "ironjetpacks:jetpack",
+        "components": {
+          "minecraft:custom_model_data": {
+            "strings": [
+              "0"
+            ],
+            "colors": [
+              9148836
+            ]
+          },
+          "minecraft:item_name": "Silver Jetpack",
+          "minecraft:custom_data": {
+            "ironjetpacks_id": "ironjetpacks:silver"
+          },
+          "minecraft:unbreakable": {}
+        }
+      }
+    ],
+    "T": {
+      "id": "ironjetpacks:thruster",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            10793641
+          ]
+        },
+        "minecraft:item_name": "Invar Thruster",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:invar"
+        }
+      }
+    }
+  },
+  "result": {
+    "id": "ironjetpacks:jetpack",
+    "components": {
+      "minecraft:custom_model_data": {
+        "strings": [
+          "0"
+        ],
+        "colors": [
+          10793641
+        ]
+      },
+      "minecraft:item_name": "Invar Jetpack",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:invar"
+      },
+      "minecraft:unbreakable": {}
+    }
+  }
+}

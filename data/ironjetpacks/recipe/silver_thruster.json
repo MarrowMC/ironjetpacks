@@ -1,0 +1,49 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:silver_thruster",
+  "category": "misc",
+  "group": "ironjetpacks:thrusters",
+  "show_notification": false,
+  "require_non_empty_tags": true,
+  "pattern": [
+    "MCM",
+    "CEC",
+    "MFM"
+  ],
+  "key": {
+    "M": "#c:ingots/silver",
+    "C": "ironjetpacks:advanced_coil",
+    "E": "ironjetpacks:cell",
+    "F": "minecraft:furnace"
+  },
+  "display_key": {
+    "E": {
+      "id": "ironjetpacks:cell",
+      "components": {
+        "minecraft:custom_model_data": {
+          "colors": [
+            9148836
+          ]
+        },
+        "minecraft:item_name": "Silver Energy Cell",
+        "minecraft:custom_data": {
+          "ironjetpacks_id": "ironjetpacks:silver"
+        }
+      }
+    }
+  },
+  "result": {
+    "id": "ironjetpacks:thruster",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          9148836
+        ]
+      },
+      "minecraft:item_name": "Silver Thruster",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:silver"
+      }
+    }
+  }
+}

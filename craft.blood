@@ -171,7 +171,7 @@ priv fn named_recipe_hash(name: str, kind: ParamItemKind) -> u64 {
     prim.id_hash_full(id)
 }
 
-/// Evaluates `on_craft_eval` for either one of the 28 static shaped-display recipes
+/// Evaluates `on_craft_eval` for either one of the 52 static shaped-display recipes
 /// (`ironjetpacks:<name>_<kind>`) or `ironjetpacks:dynamic_jetpack` (modded metals
 /// and custom datapack JSON jetpacks).
 pub fn match_craft_recipe(
