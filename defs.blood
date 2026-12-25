@@ -1,0 +1,433 @@
+namespace ironjetpacks
+
+// Canonical identifiers, precomputed `xxh64` hashes, and declarative `MCNT` +
+// `MITX` content registration for the unofficial Marrow port of Iron Jetpacks
+// (`BlakeBr0/IronJetpacks` 26.1.2-9.0.4, MIT).
+
+/// Canonical Marrow mod identifier (`marrow.blood` `id`).
+pub const MOD_ID: str = "ironjetpacks"
+
+/// Canonical Minecraft resource namespace (`assets/ironjetpacks`, `data/ironjetpacks`).
+pub const RES_NS: str = "ironjetpacks"
+
+/// Creative tab path (`ironjetpacks:creative_tab`).
+pub const TAB_PATH: str = "creative_tab"
+
+/// Creative tab title translation key.
+pub const TAB_TITLE: str = "itemGroup.ironjetpacks"
+
+/// Keybind category identifier (`key.category.ironjetpacks.keybindings`).
+pub const KEYBIND_CATEGORY: str = "ironjetpacks:keybindings"
+
+/// Jetpack thruster sound event path (`ironjetpacks:jetpack`).
+pub const SOUND_JETPACK_PATH: str = "jetpack"
+
+/// Full jetpack thruster sound event ID.
+pub const SOUND_JETPACK_ID: str = "ironjetpacks:jetpack"
+
+/// Subtitle translation key for `ironjetpacks:jetpack`.
+pub const SOUND_JETPACK_SUBTITLE: str = "subtitle.ironjetpacks.jetpack"
+
+/// Vanilla generic armor equip sound ID (matches upstream `ModArmorMaterials.JETPACK`).
+pub const SOUND_EQUIP_GENERIC: str = "minecraft:item.armor.equip_generic"
+
+/// HUD gauge texture resource identifier (128x128 PNG; empty 0..14x78, filled 14..28x78).
+pub const HUD_TEXTURE_ID: str = "ironjetpacks:textures/gui/hud.png"
+
+/// Datapack directory prefix scanned for stacked jetpack JSON definitions.
+pub const DATA_JETPACKS_DIR: str = "ironjetpacks/jetpacks"
+
+/// Attribute modifier identifier used on `minecraft:attribute_modifiers` (matches upstream `Jetpack.ATTRIBUTE_ID`).
+pub const ATTRIBUTE_MOD_ID: str = "ironjetpacks:armor.jetpack"
+
+/// Non-zero local `MarrowScreen` identifier for the config screen (`"IJ"` = `0x494A`).
+pub const CONFIG_SCREEN_ID: u16 = 0x494Au16
+
+/// Client-to-server network channel name.
+pub const NET_CHAN_C2S: str = "ironjetpacks:c2s"
+
+/// Server-to-client network channel name.
+pub const NET_CHAN_S2C: str = "ironjetpacks:s2c"
+
+/// Canonical `MCP1` component key for the jetpack identifier (`"ironjetpacks:<name>"`).
+pub const KEY_JETPACK_ID: str = "ironjetpacks:jetpack_id"
+
+/// Canonical `MCP1` component key for engine state (`u8`: 0 or 1).
+pub const KEY_JETPACK_ENGINE: str = "ironjetpacks:jetpack_engine"
+
+/// Canonical `MCP1` component key for hover state (`u8`: 0 or 1).
+pub const KEY_JETPACK_HOVER: str = "ironjetpacks:jetpack_hover"
+
+/// Canonical `MCP1` component key for throttle (`f64` LE, `0.0..=1.0`).
+pub const KEY_JETPACK_THROTTLE: str = "ironjetpacks:jetpack_throttle"
+
+/// Canonical `MCP1` component key for per-jetpack HUD toggle (`u8`: 0 or 1, default 1).
+pub const KEY_JETPACK_HUD: str = "ironjetpacks:jetpack_hud"
+
+/// Custom-data NBT string key used by recipe-book display stacks and `/give` templates.
+pub const CUSTOM_DATA_ID_TAG: str = "ironjetpacks_id"
+
+/// Fallback dynamic `marrow:custom_crafting` recipe ID for modded-metal and custom JSON jetpacks.
+pub const RECIPE_DYNAMIC_ID: str = "ironjetpacks:dynamic_jetpack"
+
+/// Vanilla chestplate inventory slot index (`36` boots, `37` legs, `38` chest, `39` head).
+pub const SLOT_CHESTPLATE: u16 = 38u16
+
+/// Total vanilla player inventory slots (`0..35` main, `36..39` armor, `40` offhand).
+pub const PLAYER_INV_SLOTS: u16 = 41u16
+
+/// Main inventory slot count (`0..35`).
+pub const PLAYER_MAIN_SLOTS: u16 = 36u16
+
+/// Invalid `MCP1` metadata sentinel.
+pub const META_ID_INVALID: u32 = 0xFFFF_FFFFu32
+
+/// Maximum vanilla stack count.
+pub const VANILLA_MAX_STACK: u32 = 99u32
+
+/// GLFW key code for `,` (`GLFW_KEY_COMMA = 44`).
+pub const GLFW_KEY_COMMA: u16 = 44u16
+
+/// GLFW key code for `.` (`GLFW_KEY_PERIOD = 46`).
+pub const GLFW_KEY_PERIOD: u16 = 46u16
+
+/// Unbound `TBL_KEYBIND` default key code (`0` -> `InputConstants.UNKNOWN`).
+pub const KEY_UNBOUND: u16 = 0u16
+
+/// Base voice-ID tag mixed with `player_id` for looping `ironjetpacks:jetpack` sounds.
+pub const SOUND_VOICE_BASE: u64 = 0x494A_534E_4400_0000u64
+
+/// Precomputed `xxh64` identifiers used across hot paths without heap allocation.
+@derive(Copy, Eq)
+pub struct CachedHashes {
+    /// `ironjetpacks:strap`
+    pub item_strap: u64
+    /// `ironjetpacks:basic_coil`
+    pub item_basic_coil: u64
+    /// `ironjetpacks:advanced_coil`
+    pub item_advanced_coil: u64
+    /// `ironjetpacks:elite_coil`
+    pub item_elite_coil: u64
+    /// `ironjetpacks:ultimate_coil`
+    pub item_ultimate_coil: u64
+    /// `ironjetpacks:cell`
+    pub item_cell: u64
+    /// `ironjetpacks:thruster`
+    pub item_thruster: u64
+    /// `ironjetpacks:capacitor`
+    pub item_capacitor: u64
+    /// `ironjetpacks:jetpack`
+    pub item_jetpack: u64
+    /// `minecraft:furnace`
+    pub item_furnace: u64
+    /// `c:dusts/redstone`
+    pub tag_dusts_redstone: u64
+    /// `ironjetpacks:jetpack_id`
+    pub comp_id: u64
+    /// `ironjetpacks:jetpack_engine`
+    pub comp_engine: u64
+    /// `ironjetpacks:jetpack_hover`
+    pub comp_hover: u64
+    /// `ironjetpacks:jetpack_throttle`
+    pub comp_throttle: u64
+    /// `ironjetpacks:jetpack_hud`
+    pub comp_hud: u64
+    /// `marrow:energy`
+    pub comp_energy: u64
+    /// `minecraft:custom_data`
+    pub comp_custom_data: u64
+    /// `minecraft:enchantments`
+    pub comp_enchantments: u64
+    /// `ironjetpacks:jetpack` sound event
+    pub sound_jetpack: u64
+    /// `minecraft:item.armor.equip_generic` sound event
+    pub sound_equip_generic: u64
+    /// `ironjetpacks:textures/gui/hud.png` sprite key
+    pub sprite_hud: u64
+    /// `minecraft:flame` particle type
+    pub particle_flame: u64
+    /// `minecraft:smoke` particle type
+    pub particle_smoke: u64
+    /// `ironjetpacks:engine` keybind
+    pub kb_engine: u64
+    /// `ironjetpacks:hover` keybind
+    pub kb_hover: u64
+    /// `ironjetpacks:hud` keybind
+    pub kb_hud: u64
+    /// `ironjetpacks:ascend` keybind
+    pub kb_ascend: u64
+    /// `ironjetpacks:descend` keybind
+    pub kb_descend: u64
+    /// `ironjetpacks:increment_throttle` keybind
+    pub kb_inc_throttle: u64
+    /// `ironjetpacks:decrement_throttle` keybind
+    pub kb_dec_throttle: u64
+    /// `ironjetpacks:c2s` channel
+    pub chan_c2s: u64
+    /// `ironjetpacks:s2c` channel
+    pub chan_s2c: u64
+    /// `ironjetpacks:dynamic_jetpack` recipe
+    pub recipe_dynamic: u64
+    /// `ironjetpacks:undefined` jetpack ID
+    pub id_undefined: u64
+}
+
+/// Computes all `CachedHashes` once during initialization.
+@budget(max_heap_allocs: 0)
+pub fn cached_hashes_new() -> CachedHashes {
+    CachedHashes {
+        item_strap: prim.id_hash_full("ironjetpacks:strap")
+        item_basic_coil: prim.id_hash_full("ironjetpacks:basic_coil")
+        item_advanced_coil: prim.id_hash_full("ironjetpacks:advanced_coil")
+        item_elite_coil: prim.id_hash_full("ironjetpacks:elite_coil")
+        item_ultimate_coil: prim.id_hash_full("ironjetpacks:ultimate_coil")
+        item_cell: prim.id_hash_full("ironjetpacks:cell")
+        item_thruster: prim.id_hash_full("ironjetpacks:thruster")
+        item_capacitor: prim.id_hash_full("ironjetpacks:capacitor")
+        item_jetpack: prim.id_hash_full("ironjetpacks:jetpack")
+        item_furnace: prim.id_hash_full("minecraft:furnace")
+        tag_dusts_redstone: prim.id_hash_full("c:dusts/redstone")
+        comp_id: prim.id_hash_full(KEY_JETPACK_ID)
+        comp_engine: prim.id_hash_full(KEY_JETPACK_ENGINE)
+        comp_hover: prim.id_hash_full(KEY_JETPACK_HOVER)
+        comp_throttle: prim.id_hash_full(KEY_JETPACK_THROTTLE)
+        comp_hud: prim.id_hash_full(KEY_JETPACK_HUD)
+        comp_energy: prim.id_hash_full(component.KEY_ENERGY)
+        comp_custom_data: prim.id_hash_full(component.KEY_CUSTOM_DATA)
+        comp_enchantments: prim.id_hash_full(component.KEY_ENCHANTMENTS)
+        sound_jetpack: prim.id_hash_full(SOUND_JETPACK_ID)
+        sound_equip_generic: prim.id_hash_full(SOUND_EQUIP_GENERIC)
+        sprite_hud: prim.id_hash_full(HUD_TEXTURE_ID)
+        particle_flame: prim.id_hash_full("minecraft:flame")
+        particle_smoke: prim.id_hash_full("minecraft:smoke")
+        kb_engine: prim.id_hash_full("ironjetpacks:engine")
+        kb_hover: prim.id_hash_full("ironjetpacks:hover")
+        kb_hud: prim.id_hash_full("ironjetpacks:hud")
+        kb_ascend: prim.id_hash_full("ironjetpacks:ascend")
+        kb_descend: prim.id_hash_full("ironjetpacks:descend")
+        kb_inc_throttle: prim.id_hash_full("ironjetpacks:increment_throttle")
+        kb_dec_throttle: prim.id_hash_full("ironjetpacks:decrement_throttle")
+        chan_c2s: marrow.channel_hash(NET_CHAN_C2S)
+        chan_s2c: marrow.channel_hash(NET_CHAN_S2C)
+        recipe_dynamic: prim.id_hash_full(RECIPE_DYNAMIC_ID)
+        id_undefined: prim.id_hash_full("ironjetpacks:undefined")
+    }
+}
+
+/// Parameterized item kind for `cell`, `thruster`, `capacitor`, and `jetpack`.
+@derive(Copy, Eq)
+pub enum ParamItemKind {
+    /// `ironjetpacks:cell`
+    Cell
+    /// `ironjetpacks:thruster`
+    Thruster
+    /// `ironjetpacks:capacitor`
+    Capacitor
+    /// `ironjetpacks:jetpack`
+    Jetpack
+}
+
+/// Classifies `item_hash` into a `ParamItemKind` when it is one of the 4 parameterized items.
+@budget(max_heap_allocs: 0)
+pub fn param_item_kind(h: CachedHashes, item_hash: u64) -> Option<ParamItemKind> {
+    if item_hash == h.item_jetpack {
+        .Some(.Jetpack)
+    } else if item_hash == h.item_cell {
+        .Some(.Cell)
+    } else if item_hash == h.item_thruster {
+        .Some(.Thruster)
+    } else if item_hash == h.item_capacitor {
+        .Some(.Capacitor)
+    } else {
+        .None
+    }
+}
+
+/// Returns the `xxh64` item ID hash for `kind`.
+@budget(max_heap_allocs: 0)
+pub fn param_item_hash(h: CachedHashes, kind: ParamItemKind) -> u64 {
+    match kind {
+        .Cell => h.item_cell,
+        .Thruster => h.item_thruster,
+        .Capacitor => h.item_capacitor,
+        .Jetpack => h.item_jetpack,
+    }
+}
+
+/// Returns the short path suffix for `kind`.
+@budget(max_heap_allocs: 0)
+pub fn param_item_suffix(kind: ParamItemKind) -> str {
+    match kind {
+        .Cell => "cell",
+        .Thruster => "thruster",
+        .Capacitor => "capacitor",
+        .Jetpack => "jetpack",
+    }
+}
+
+/// Returns the English fallback label suffix for `kind`.
+@budget(max_heap_allocs: 0)
+pub fn param_item_en_label(kind: ParamItemKind) -> str {
+    match kind {
+        .Cell => "Energy Cell",
+        .Thruster => "Thruster",
+        .Capacitor => "Capacitor",
+        .Jetpack => "Jetpack",
+    }
+}
+
+/// Returns the translation key for `kind`.
+@budget(max_heap_allocs: 0)
+pub fn param_item_lang_key(kind: ParamItemKind) -> str {
+    match kind {
+        .Cell => "item.ironjetpacks.cell",
+        .Thruster => "item.ironjetpacks.thruster",
+        .Capacitor => "item.ironjetpacks.capacitor",
+        .Jetpack => "item.ironjetpacks.jetpack",
+    }
+}
+
+/// Returns `true` when `name` is one of the 7 vanilla-material default jetpacks
+/// that ship static shaped-display `marrow:custom_crafting` JSON files.
+@budget(max_heap_allocs: 0)
+pub fn has_static_display_recipes(name: str) -> bool {
+    name == "wood"
+        || name == "stone"
+        || name == "copper"
+        || name == "iron"
+        || name == "gold"
+        || name == "diamond"
+        || name == "emerald"
+}
+
+priv fn make_plain_item(max_stack: u16, category: u8, armor_slot: u8, energy_cap: u64) -> content.ItemDef {
+    content.ItemDef {
+        id_hash: 0u64
+        name_off: 0u32
+        name_len: 0u32
+        max_stack: max_stack
+        durability: 0u32
+        rarity: content.RARITY_COMMON
+        category: category
+        attack_dmg: 0.0f32
+        attack_speed: 0.0f32
+        mining_speed: 0.0f32
+        harvest_tier: 0u8
+        enchantability: 0u16
+        armor_slot: armor_slot
+        armor_pts: 0.0f32
+        toughness: 0.0f32
+        knockback_res: 0.0f32
+        energy_cap: energy_cap
+        nutrition: 0u16
+        saturation: 0.0f32
+        flags: 0u32
+        block_id: 0u32
+        model_id: 0u32
+        tab_id: content.CREATIVE_TAB_UNASSIGNED
+    }
+}
+
+priv fn add_kb(mut pack: content.ContentPackBuilder, path: str, default_key: u16) {
+    pack.add_keybind(
+        RES_NS,
+        path,
+        KEYBIND_CATEGORY,
+        content.KeybindDef {
+            id_hash: 0u64
+            name_off: 0u32
+            name_len: 0u32
+            category_off: 0u32
+            category_len: 0u32
+            default_key: default_key
+            mod_mask: 0u16
+            context: content.KEYCTX_INGAME
+        },
+    )
+}
+
+/// Registers the `ironjetpacks:creative_tab` creative tab, all 9 items, the
+/// `ironjetpacks:jetpack` sound event, and all 7 keybinds into `pack`.
+pub fn register_content(mut pack: content.ContentPackBuilder) {
+    pack.add_creative_tab_with_icon(
+        RES_NS,
+        TAB_PATH,
+        TAB_TITLE,
+        content.CreativeTabDef {
+            id_hash: 0u64
+            name_off: 0u32
+            name_len: 0u32
+            title_off: 0u32
+            title_len: 0u32
+            icon_item_id: content.CREATIVE_TAB_ICON_NONE
+            sort_order: 0u16
+            flags: 0u16
+        },
+        RES_NS,
+        "jetpack",
+    )
+
+    let plain_names: [str; 8] = [
+        "strap",
+        "basic_coil",
+        "advanced_coil",
+        "elite_coil",
+        "ultimate_coil",
+        "cell",
+        "thruster",
+        "capacitor",
+    ]
+    let i: u64 = 0u64
+    while i < 8u64 {
+        pack.add_item_in_tab(
+            RES_NS,
+            plain_names[i],
+            make_plain_item(64u16, content.ITEM_PLAIN, content.ARMOR_NONE, 0u64),
+            RES_NS,
+            TAB_PATH,
+        )
+        i += 1u64
+    }
+
+    // Jetpack: chestplate-equippable, unstackable, non-damageable (unbreakable, no combine-repair).
+    // `equip_asset` stays empty so vanilla `HumanoidArmorLayer` does not draw a flat shell over
+    // our 3D bone-attached `JetpackModel` (`render.blood`).
+    pack.add_item_in_tab(
+        RES_NS,
+        "jetpack",
+        make_plain_item(1u16, content.ITEM_ARMOR, content.ARMOR_CHEST, 48_000_000u64),
+        RES_NS,
+        TAB_PATH,
+    )
+    let ex: content.ItemExtras = content.item_extras_empty()
+    ex.flags = content.MITX_FLAG_NO_REEQUIP_ANIM
+    ex.equip_sound = SOUND_EQUIP_GENERIC.clone()
+    let _ok: bool = pack.set_item_extras(RES_NS, "jetpack", ex)
+
+    // Variable-range thruster sound event (matches upstream `ModSounds.JETPACK`).
+    pack.add_sound(
+        RES_NS,
+        SOUND_JETPACK_PATH,
+        SOUND_JETPACK_SUBTITLE,
+        content.SoundDef {
+            id_hash: 0u64
+            name_off: 0u32
+            name_len: 0u32
+            subtitle_off: 0u32
+            subtitle_len: 0u32
+            volume: 1.0f32
+            pitch: 1.0f32
+            range: 16.0f32
+            flags: 0u32
+        },
+    )
+
+    // All 7 upstream keybinds (matches `KeybindHandler.onRegisterKeyMappings`).
+    add_kb(mut pack, "engine", marrow.KEY_V.to_u16())
+    add_kb(mut pack, "hover", marrow.KEY_H.to_u16())
+    add_kb(mut pack, "hud", KEY_UNBOUND)
+    add_kb(mut pack, "ascend", KEY_UNBOUND)
+    add_kb(mut pack, "descend", KEY_UNBOUND)
+    add_kb(mut pack, "increment_throttle", GLFW_KEY_PERIOD)
+    add_kb(mut pack, "decrement_throttle", GLFW_KEY_COMMA)
+}

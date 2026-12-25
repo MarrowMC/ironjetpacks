@@ -1,0 +1,507 @@
+namespace ironjetpacks
+
+// Pure, zero-allocation jetpack flight physics, input tracking, and thruster
+// nozzle geometry matching upstream `PlayerTickHandler.java`, `JetpackUtils.isFlying`,
+// `InputHandler.java`, and `JetpackClientHandler.java` (26.1.2-9.0.4).
+
+/// Input bit 0: ascend (custom `ascend` keybind, or vanilla Jump when unbound).
+pub const IN_UP: u8 = 1u8 << 0u8
+/// Input bit 1: descend (custom `descend` keybind, or vanilla Sneak when unbound).
+pub const IN_DOWN: u8 = 1u8 << 1u8
+/// Input bit 2: forward.
+pub const IN_FORWARD: u8 = 1u8 << 2u8
+/// Input bit 3: backward.
+pub const IN_BACKWARD: u8 = 1u8 << 3u8
+/// Input bit 4: strafe left.
+pub const IN_LEFT: u8 = 1u8 << 4u8
+/// Input bit 5: strafe right.
+pub const IN_RIGHT: u8 = 1u8 << 5u8
+/// Input bit 6: sprint.
+pub const IN_SPRINT: u8 = 1u8 << 6u8
+/// Mask of all 7 valid `IN_*` bits.
+pub const IN_VALID_MASK: u8 = 0x7Fu8
+
+/// Maximum per-axis velocity sent via `ClientboundSetEntityMotionPacket` (blocks/tick).
+pub const MAX_VEL_PER_TICK: f64 = 3.9f64
+
+/// Pi constant for yaw trig.
+priv const PI_F64: f64 = 3.14159265358979323846f64
+priv const TWO_PI_F64: f64 = 6.28318530717958647692f64
+priv const HALF_PI_F64: f64 = 1.57079632679489661923f64
+priv const DEG_TO_RAD: f64 = 0.01745329251994329577f64
+
+/// Zero-allocation sine of `rad` (accurate to < 1e-10 via range reduction + 11th-order minimax/Taylor).
+@budget(max_heap_allocs: 0)
+pub fn fast_sin(rad: f64) -> f64 {
+    if !std.f64.is_finite(rad) {
+        return 0.0f64
+    }
+    let k: f64 = std.f64.floor(rad / TWO_PI_F64 + 0.5f64)
+    let x: f64 = rad - k * TWO_PI_F64
+    if x > HALF_PI_F64 {
+        x = PI_F64 - x
+    } else if x < -HALF_PI_F64 {
+        x = -PI_F64 - x
+    }
+    let x2: f64 = x * x
+    x * (1.0f64 - x2 * (1.0f64 / 6.0f64 - x2 * (1.0f64 / 120.0f64 - x2 * (1.0f64 / 5040.0f64 - x2 * (1.0f64 / 362880.0f64 - x2 / 39916800.0f64)))))
+}
+
+/// Zero-allocation cosine of `rad`.
+@budget(max_heap_allocs: 0)
+pub fn fast_cos(rad: f64) -> f64 {
+    fast_sin(rad + HALF_PI_F64)
+}
+
+/// Clamps `v` into `[-MAX_VEL_PER_TICK, MAX_VEL_PER_TICK]` (non-finite -> `0.0`).
+@budget(max_heap_allocs: 0)
+pub fn clamp_vel(v: f64) -> f64 {
+    if !std.f64.is_finite(v) {
+        0.0f64
+    } else if v < -MAX_VEL_PER_TICK {
+        -MAX_VEL_PER_TICK
+    } else if v > MAX_VEL_PER_TICK {
+        MAX_VEL_PER_TICK
+    } else {
+        v
+    }
+}
+
+/// Compact `Copy` snapshot of the flight stats from a `JetpackDef`.
+@derive(Copy, Eq)
+pub struct JetpackStats {
+    /// `true` for creative (infinite-energy) jetpacks.
+    pub creative: bool
+    /// Energy capacity in FE.
+    pub capacity: i32
+    /// Base fuel drain in FE/tick.
+    pub usage: i32
+    /// Maximum vertical ascent speed.
+    pub speed_vert: f64
+    /// Vertical acceleration.
+    pub accel_vert: f64
+    /// Horizontal thrust per tick.
+    pub speed_side: f64
+    /// Maximum hover ascent speed.
+    pub speed_hover_ascend: f64
+    /// Hover descend speed.
+    pub speed_hover_descend: f64
+    /// Idle hover sink speed.
+    pub speed_hover_slow: f64
+    /// Sprint horizontal speed multiplier.
+    pub sprint_speed: f64
+    /// Sprint vertical speed multiplier.
+    pub sprint_speed_vert: f64
+    /// Sprint fuel usage multiplier.
+    pub sprint_fuel: f64
+}
+
+/// Extracts a `Copy` `JetpackStats` from `j` without heap allocation.
+@budget(max_heap_allocs: 0)
+pub fn jetpack_stats_of(j: JetpackDef) -> JetpackStats {
+    JetpackStats {
+        creative: j.creative
+        capacity: j.capacity
+        usage: j.usage
+        speed_vert: j.speed_vert
+        accel_vert: j.accel_vert
+        speed_side: j.speed_side
+        speed_hover_ascend: j.speed_hover_ascend
+        speed_hover_descend: j.speed_hover_descend
+        speed_hover_slow: j.speed_hover_slow
+        sprint_speed: j.sprint_speed
+        sprint_speed_vert: j.sprint_speed_vert
+        sprint_fuel: j.sprint_fuel
+    }
+}
+
+/// Per-tick player + jetpack input to `step_jetpack_flight`.
+@derive(Copy, Eq)
+pub struct FlightTickInput {
+    /// Equipped jetpack flight stats.
+    pub stats: JetpackStats
+    /// Current stored energy in FE (`0..=capacity`).
+    pub energy: i32
+    /// Engine toggle.
+    pub engine_on: bool
+    /// Hover toggle.
+    pub hover_on: bool
+    /// Throttle percentage (`0..=100`).
+    pub throttle_pct: u8
+    /// Held `IN_*` bitmask.
+    pub inputs: u8
+    /// Current player velocity X.
+    pub vx: f64
+    /// Current player velocity Y.
+    pub vy: f64
+    /// Current player velocity Z.
+    pub vz: f64
+    /// Player facing yaw in degrees.
+    pub yaw_deg: f32
+    /// `player.onGround()`.
+    pub on_ground: bool
+    /// `player.isInWater()`.
+    pub in_water: bool
+    /// `player.isCrouching()`.
+    pub crouching: bool
+    /// `player.isSprinting()`.
+    pub sprinting: bool
+    /// `player.isFallFlying()` (elytra gliding).
+    pub fall_flying: bool
+    /// `player.isCreative()`.
+    pub player_creative: bool
+    /// `player.isSpectator()`.
+    pub player_spectator: bool
+}
+
+/// Result of one `step_jetpack_flight` evaluation.
+@derive(Copy, Eq)
+pub struct FlightTickOutput {
+    /// `true` when thrust was applied this tick (apply velocity, reset fall distance & fly ticks).
+    pub active: bool
+    /// `true` when `energy` changed and must be persisted to the equipped stack.
+    pub energy_changed: bool
+    /// Updated stored energy in FE.
+    pub new_energy: i32
+    /// Energy extracted this tick in FE.
+    pub energy_used: i32
+    /// `true` when `hover && fall_flying` requested `stopFallFlying()`.
+    pub stop_fall_flying: bool
+    /// Target velocity X (blocks/tick).
+    pub vx: f64
+    /// Target velocity Y (blocks/tick).
+    pub vy: f64
+    /// Target velocity Z (blocks/tick).
+    pub vz: f64
+}
+
+/// Computes `Entity.getInputVector(new Vec3(rx, 0, rz), 1.0F, yaw)` in world XZ.
+@budget(max_heap_allocs: 0)
+pub fn move_relative_xz(rx: f64, rz: f64, sin_yaw: f64, cos_yaw: f64) -> (f64, f64) {
+    let d2: f64 = rx * rx + rz * rz
+    if d2 < 0.0000001f64 {
+        return (0.0f64, 0.0f64)
+    }
+    let sx: f64 = rx
+    let sz: f64 = rz
+    if d2 > 1.0f64 {
+        let inv: f64 = 1.0f64 / std.f64.sqrt(d2)
+        sx = rx * inv
+        sz = rz * inv
+    }
+    (sx * cos_yaw - sz * sin_yaw, sz * cos_yaw + sx * sin_yaw)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn min_f64(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+/// Evaluates one tick of upstream `PlayerTickHandler.onPlayerTick` (26.1.2-9.0.4).
+@budget(max_heap_allocs: 0)
+pub fn step_jetpack_flight(inp: FlightTickInput) -> FlightTickOutput {
+    let cur_e: i32 = if inp.energy < 0i32 {
+        0i32
+    } else if !inp.stats.creative && inp.energy > inp.stats.capacity {
+        inp.stats.capacity
+    } else {
+        inp.energy
+    }
+    let idle: FlightTickOutput = FlightTickOutput {
+        active: false
+        energy_changed: false
+        new_energy: cur_e
+        energy_used: 0i32
+        stop_fall_flying: false
+        vx: inp.vx
+        vy: inp.vy
+        vz: inp.vz
+    }
+    if inp.player_spectator || !inp.engine_on {
+        return idle
+    }
+    let holding_up: bool = (inp.inputs & IN_UP) != 0u8
+    let holding_down: bool = (inp.inputs & IN_DOWN) != 0u8
+    let holding_fwd: bool = (inp.inputs & IN_FORWARD) != 0u8
+    let holding_back: bool = (inp.inputs & IN_BACKWARD) != 0u8
+    let holding_left: bool = (inp.inputs & IN_LEFT) != 0u8
+    let holding_right: bool = (inp.inputs & IN_RIGHT) != 0u8
+    let holding_sprint: bool = (inp.inputs & IN_SPRINT) != 0u8
+
+    if !(holding_up || (inp.hover_on && !inp.on_ground)) {
+        return idle
+    }
+
+    let st: JetpackStats = inp.stats
+    let motion_y: f64 = if std.f64.is_finite(inp.vy) { inp.vy } else { 0.0f64 }
+    let hover_speed: f64 = if holding_down { st.speed_hover_descend } else { st.speed_hover_slow }
+    let cur_accel: f64 = st.accel_vert * (if motion_y < 0.3f64 { 2.5f64 } else { 1.0f64 })
+    let cur_speed_vert: f64 = st.speed_vert * (if inp.in_water { 0.4f64 } else { 1.0f64 })
+
+    let usage_f: f64 = if inp.sprinting || holding_sprint {
+        st.usage.to_f64() * st.sprint_fuel
+    } else {
+        st.usage.to_f64()
+    }
+    let usage_i: i32 = if !std.f64.is_finite(usage_f) || usage_f <= 0.0f64 {
+        0i32
+    } else if usage_f >= 2147483647.0f64 {
+        2147483647i32
+    } else {
+        std.f64.floor(usage_f).to_i32()
+    }
+
+    let new_e: i32 = cur_e
+    let used: i32 = 0i32
+    let e_changed: bool = false
+    if !inp.player_creative && !st.creative && usage_i > 0i32 && cur_e > 0i32 {
+        used = if usage_i > cur_e { cur_e } else { usage_i }
+        new_e = cur_e - used
+        e_changed = used > 0i32
+    }
+
+    let stop_ff: bool = inp.hover_on && inp.fall_flying
+    let can_fly: bool = new_e > 0i32 || inp.player_creative || st.creative
+    if !can_fly {
+        return FlightTickOutput {
+            active: false
+            energy_changed: e_changed
+            new_energy: new_e
+            energy_used: used
+            stop_fall_flying: stop_ff
+            vx: inp.vx
+            vy: inp.vy
+            vz: inp.vz
+        }
+    }
+
+    let tp: u8 = if inp.throttle_pct > 100u8 { 100u8 } else { inp.throttle_pct }
+    let throttle: f64 = tp.to_f64() / 100.0f64
+    let vert_sprint: f64 = if motion_y >= 0.0f64 && holding_sprint { st.sprint_speed_vert } else { 1.0f64 }
+
+    let out_vy: f64 = if holding_up {
+        if !inp.hover_on {
+            min_f64(motion_y + cur_accel, cur_speed_vert) * throttle * vert_sprint
+        } else if holding_down {
+            min_f64(motion_y + cur_accel, -st.speed_hover_slow)
+        } else {
+            min_f64(motion_y + cur_accel, st.speed_hover_ascend) * throttle * vert_sprint
+        }
+    } else {
+        min_f64(motion_y + cur_accel, -hover_speed)
+    }
+
+    let out_vx: f64 = if std.f64.is_finite(inp.vx) { inp.vx } else { 0.0f64 }
+    let out_vz: f64 = if std.f64.is_finite(inp.vz) { inp.vz } else { 0.0f64 }
+
+    // Matches upstream `PlayerTickHandler.java:69-88` (note `speedForward` multiplies `throttle` twice).
+    let speed_side: f64 = (if inp.crouching { st.speed_side * 0.5f64 } else { st.speed_side }) * throttle
+    let speed_fwd: f64 = (if inp.sprinting { speed_side * st.sprint_speed } else { speed_side }) * throttle
+
+    let still_ff: bool = inp.fall_flying && !stop_ff
+    if !still_ff && (holding_fwd || holding_back || holding_left || holding_right) {
+        let rad: f64 = inp.yaw_deg.to_f64() * DEG_TO_RAD
+        let sy: f64 = fast_sin(rad)
+        let cy: f64 = fast_cos(rad)
+        if holding_fwd {
+            let (dx, dz): (f64, f64) = move_relative_xz(0.0f64, speed_fwd, sy, cy)
+            out_vx += dx
+            out_vz += dz
+        }
+        if holding_back {
+            let (dx, dz): (f64, f64) = move_relative_xz(0.0f64, -speed_side * 0.8f64, sy, cy)
+            out_vx += dx
+            out_vz += dz
+        }
+        if holding_left {
+            let (dx, dz): (f64, f64) = move_relative_xz(speed_side, 0.0f64, sy, cy)
+            out_vx += dx
+            out_vz += dz
+        }
+        if holding_right {
+            let (dx, dz): (f64, f64) = move_relative_xz(-speed_side, 0.0f64, sy, cy)
+            out_vx += dx
+            out_vz += dz
+        }
+    }
+
+    FlightTickOutput {
+        active: true
+        energy_changed: e_changed
+        new_energy: new_e
+        energy_used: used
+        stop_fall_flying: stop_ff
+        vx: clamp_vel(out_vx)
+        vy: clamp_vel(out_vy)
+        vz: clamp_vel(out_vz)
+    }
+}
+
+/// Evaluates upstream `JetpackUtils.isFlying` (used for particles and looping sound).
+@budget(max_heap_allocs: 0)
+pub fn is_jetpack_flying(
+    spectator: bool,
+    player_creative: bool,
+    jetpack_creative: bool,
+    engine_on: bool,
+    hover_on: bool,
+    energy: i32,
+    on_ground: bool,
+    inputs: u8,
+) -> bool {
+    if spectator || !engine_on {
+        return false
+    }
+    if !(energy > 0i32 || player_creative || jetpack_creative) {
+        return false
+    }
+    if hover_on {
+        !on_ground
+    } else {
+        (inputs & IN_UP) != 0u8
+    }
+}
+
+/// Computes world-space `(left, right)` thruster nozzle positions for flame/smoke particles
+/// (matches upstream `JetpackClientHandler.java:30-45`).
+@budget(max_heap_allocs: 0)
+pub fn compute_nozzle_positions(
+    pos: marrow.Vec3d,
+    vel: marrow.Vec3d,
+    yaw_deg: f32,
+    crouching: bool,
+    speed_side: f64,
+) -> (marrow.Vec3d, marrow.Vec3d) {
+    let sneak_z: f64 = if crouching { -0.30f64 } else { 0.0f64 }
+    let sneak_y: f64 = if crouching { -0.10f64 } else { 0.0f64 }
+    let rad: f64 = yaw_deg.to_f64() * DEG_TO_RAD
+    let sy: f64 = fast_sin(rad)
+    let cy: f64 = fast_cos(rad)
+    let lz: f64 = -0.30f64 + sneak_z
+    let ly: f64 = 1.5f64 + (-0.90f64 + sneak_y)
+    let vx: f64 = vel.x * speed_side
+    let vy: f64 = vel.y * speed_side
+    let vz: f64 = vel.z * speed_side
+
+    let lx: f64 = -0.18f64
+    let rx: f64 = 0.18f64
+    let left: marrow.Vec3d = marrow.Vec3d {
+        x: pos.x + (lx * cy - lz * sy) + vx
+        y: pos.y + ly + vy
+        z: pos.z + (lz * cy + lx * sy) + vz
+    }
+    let right: marrow.Vec3d = marrow.Vec3d {
+        x: pos.x + (rx * cy - lz * sy) + vx
+        y: pos.y + ly + vy
+        z: pos.z + (lz * cy + rx * sy) + vz
+    }
+    (left, right)
+}
+
+/// Per-player server-side flight/input/sound/pending-write state.
+@derive(Copy, Eq)
+pub struct PlayerFlightEntry {
+    /// Player entity ID.
+    pub player_id: u32
+    /// Last synced `IN_*` input bitmask.
+    pub inputs: u8
+    /// Last observed dimension ID (input clears on dimension change).
+    pub last_dim: i32
+    /// Whether `last_dim` has been initialized.
+    pub has_dim: bool
+    /// Whether a looping `ironjetpacks:jetpack` voice is currently active for this player.
+    pub sound_playing: bool
+    /// Whether a `set_player_slot(38)` write is awaiting host-mirror echo.
+    pub has_pending_chest: bool
+    /// Tick when the pending chest echo guard expires.
+    pub pending_until_tick: u64
+    /// Pre-write `meta_id` observed on slot `38`.
+    pub pending_old_meta: u32
+    /// Newly written `meta_id` on slot `38`.
+    pub pending_new_meta: u32
+    /// Last tick we applied a thrust velocity (for tracking smooth horizontal drag).
+    pub last_thrust_tick: u64
+    /// Last target `vx` applied while thrusting.
+    pub last_vx: f64
+    /// Last target `vy` applied while thrusting.
+    pub last_vy: f64
+    /// Last target `vz` applied while thrusting.
+    pub last_vz: f64
+}
+
+/// Creates a zeroed `PlayerFlightEntry` for `player_id`.
+@budget(max_heap_allocs: 0)
+pub fn player_flight_entry_new(player_id: u32) -> PlayerFlightEntry {
+    PlayerFlightEntry {
+        player_id: player_id
+        inputs: 0u8
+        last_dim: 0i32
+        has_dim: false
+        sound_playing: false
+        has_pending_chest: false
+        pending_until_tick: 0u64
+        pending_old_meta: 0u32
+        pending_new_meta: 0u32
+        last_thrust_tick: 0u64
+        last_vx: 0.0f64
+        last_vy: 0.0f64
+        last_vz: 0.0f64
+    }
+}
+
+/// Finds `player_id` inside `entries` without heap allocation.
+@budget(max_heap_allocs: 0)
+pub fn find_player_entry(entries: [PlayerFlightEntry], player_id: u32) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < entries.len() {
+        if entries[i].player_id == player_id {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Returns the index of `player_id` in `entries`, inserting a fresh entry if absent (capped at 512).
+pub fn ensure_player_entry(mut entries: Vec<PlayerFlightEntry>, player_id: u32) -> Option<u64> {
+    if player_id == 0u32 {
+        return .None
+    }
+    if find_player_entry(entries.view_of(), player_id) is .Some(idx) {
+        return .Some(idx)
+    }
+    if entries.len() >= 512u64 {
+        return .None
+    }
+    let idx: u64 = entries.len()
+    entries.push(player_flight_entry_new(player_id))
+    .Some(idx)
+}
+
+/// Removes `player_id` from `entries` (swap-remove), returning the removed entry if present.
+pub fn remove_player_entry(mut entries: Vec<PlayerFlightEntry>, player_id: u32) -> Option<PlayerFlightEntry> {
+    let .Some(idx) = find_player_entry(entries.view_of(), player_id) else {
+        return .None
+    }
+    let removed: PlayerFlightEntry = entries[idx]
+    let last: u64 = entries.len() - 1u64
+    if idx != last {
+        entries[idx] = entries[last]
+    }
+    let _ = entries.pop() ?? removed
+    .Some(removed)
+}
+
+/// Deterministic xorshift64* PRNG step returning a float in `[-0.05, +0.05)` for particle jitter.
+@budget(max_heap_allocs: 0)
+@overflow(wrap)
+pub fn next_particle_jitter(mut state: u64) -> f64 {
+    let x: u64 = if state == 0u64 { 0x494A_5054_434C_3031u64 } else { state }
+    x = x ^ (x >> 12u64)
+    x = x ^ (x << 25u64)
+    x = x ^ (x >> 27u64)
+    state = x
+    let r: u64 = (x * 0x2545_F491_4F6C_DD1Du64) >> 40u64
+    let u: f64 = r.to_f64() / 16777216.0f64
+    (u - 0.5f64) * 0.1f64
+}

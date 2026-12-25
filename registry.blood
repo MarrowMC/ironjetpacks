@@ -1,0 +1,836 @@
+namespace ironjetpacks
+
+// Jetpack definition model, all 14 upstream default jetpacks (`ModJetpacks.java`),
+// bounded fail-closed JSON parser/encoder matching `Jetpack.fromJson` / `toJson`
+// (`BlakeBr0/IronJetpacks` 26.1.2-9.0.4), `JetpackRegistry`, and stacked datapack
+// loader (`data/<ns>/ironjetpacks/jetpacks/*.json`).
+
+/// Maximum byte size accepted for a single jetpack JSON definition (64 KiB).
+pub const MAX_JETPACK_JSON_BYTES: u64 = 65_536u64
+
+/// Maximum number of jetpacks allowed in one `JetpackRegistry`.
+pub const MAX_JETPACKS: u64 = 256u64
+
+/// Maximum UTF-8 byte length of a jetpack `name`.
+pub const MAX_JETPACK_NAME_BYTES: u64 = 64u64
+
+/// Maximum UTF-8 byte length of a `crafting_material` string.
+pub const MAX_MATERIAL_BYTES: u64 = 128u64
+
+/// Rarity ordinal: `COMMON` (white).
+pub const RARITY_COMMON: u8 = 0u8
+/// Rarity ordinal: `UNCOMMON` (yellow).
+pub const RARITY_UNCOMMON: u8 = 1u8
+/// Rarity ordinal: `RARE` (aqua).
+pub const RARITY_RARE: u8 = 2u8
+/// Rarity ordinal: `EPIC` (light purple).
+pub const RARITY_EPIC: u8 = 3u8
+
+/// Parsed `crafting_material` kind for zero-allocation recipe matching.
+@derive(Copy, Eq)
+pub enum MaterialKind {
+    /// `"null"` or empty (no default crafting recipe).
+    None
+    /// Direct item identifier (`"ns:path"`).
+    Item
+    /// Item tag identifier (`"tag:ns:path"`).
+    Tag
+}
+
+/// One jetpack tier definition (matches upstream `com.blakebr0.ironjetpacks.registry.Jetpack`).
+pub struct JetpackDef {
+    /// Canonical identifier (`"ironjetpacks:<name>"`).
+    pub id: str
+    /// `xxh64(id, 0)`.
+    pub id_hash: u64
+    /// Short name (e.g. `"iron"`).
+    pub name: str
+    /// Title-cased fallback display name (e.g. `"Iron"`).
+    pub display_name: str
+    /// Tier index (`-1` for creative jetpacks).
+    pub tier: i32
+    /// 24-bit RGB tint color (`0x00RRGGBB`).
+    pub color_rgb: u32
+    /// Chestplate armor defense points.
+    pub armor_points: i32
+    /// Enchantability value (used when `enchantableJetpacks` is `true` and `> 0`).
+    pub enchantability: i32
+    /// Raw crafting material string (`"tag:ns:path"`, `"ns:path"`, or `"null"`).
+    pub crafting_material: str
+    /// Parsed crafting material kind.
+    pub mat_kind: MaterialKind
+    /// `xxh64` of the item or tag ID when `mat_kind != .None`.
+    pub mat_hash: u64
+    /// Whether this is a creative (infinite-energy) jetpack.
+    pub creative: bool
+    /// Whether this jetpack is disabled.
+    pub disabled: bool
+    /// Base rarity ordinal (`0..=3`).
+    pub rarity: u8
+    /// Armor toughness.
+    pub toughness: f32
+    /// Knockback resistance.
+    pub knockback_resistance: f32
+    /// Whether this jetpack may be used in the `accessories` `back` slot (upstream `curios`).
+    pub curios: bool
+    /// Maximum stored energy in FE (`>= 0`).
+    pub capacity: i32
+    /// Base energy drain in FE/tick (`>= 0`).
+    pub usage: i32
+    /// Maximum vertical ascent speed (blocks/tick).
+    pub speed_vert: f64
+    /// Vertical acceleration (blocks/tick^2).
+    pub accel_vert: f64
+    /// Horizontal thrust per tick.
+    pub speed_side: f64
+    /// Maximum ascent speed while hovering.
+    pub speed_hover_ascend: f64
+    /// Descent speed while hovering and holding descend/sneak.
+    pub speed_hover_descend: f64
+    /// Idle hover sink speed.
+    pub speed_hover_slow: f64
+    /// Sprint horizontal speed multiplier.
+    pub sprint_speed: f64
+    /// Sprint vertical speed multiplier.
+    pub sprint_speed_vert: f64
+    /// Sprint fuel usage multiplier.
+    pub sprint_fuel: f64
+}
+
+/// Deep-clones a `JetpackDef`.
+pub fn jetpack_clone(j: JetpackDef) -> JetpackDef {
+    JetpackDef {
+        id: j.id.clone()
+        id_hash: j.id_hash
+        name: j.name.clone()
+        display_name: j.display_name.clone()
+        tier: j.tier
+        color_rgb: j.color_rgb
+        armor_points: j.armor_points
+        enchantability: j.enchantability
+        crafting_material: j.crafting_material.clone()
+        mat_kind: j.mat_kind
+        mat_hash: j.mat_hash
+        creative: j.creative
+        disabled: j.disabled
+        rarity: j.rarity
+        toughness: j.toughness
+        knockback_resistance: j.knockback_resistance
+        curios: j.curios
+        capacity: j.capacity
+        usage: j.usage
+        speed_vert: j.speed_vert
+        accel_vert: j.accel_vert
+        speed_side: j.speed_side
+        speed_hover_ascend: j.speed_hover_ascend
+        speed_hover_descend: j.speed_hover_descend
+        speed_hover_slow: j.speed_hover_slow
+        sprint_speed: j.sprint_speed
+        sprint_speed_vert: j.sprint_speed_vert
+        sprint_fuel: j.sprint_fuel
+    }
+}
+
+/// Validates that `name` is a safe lowercase Minecraft identifier path segment.
+@budget(max_heap_allocs: 0)
+pub fn is_valid_jetpack_name(name: str) -> bool {
+    let n: u64 = name.len()
+    if n == 0u64 || n > MAX_JETPACK_NAME_BYTES {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let c: u8 = name.byte(i)
+        let ok: bool = (c >= 'a' && c <= 'z')
+            || (c >= '0' && c <= '9')
+            || c == '_'
+            || c == '-'
+            || c == '.'
+        if !ok {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Builds a title-cased display name from `name` (matches upstream `Jetpack.makeDisplayName`).
+pub fn make_display_name(name: str) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(name.len())
+    let cap_next: bool = true
+    let i: u64 = 0u64
+    while i < name.len() {
+        let c: u8 = name.byte(i)
+        if c == '_' || c == ' ' {
+            b.push_byte(' ')
+            cap_next = true
+        } else if cap_next && c >= 'a' && c <= 'z' {
+            b.push_byte(c - 32u8)
+            cap_next = false
+        } else {
+            b.push_byte(c)
+            cap_next = false
+        }
+        i += 1u64
+    }
+    b.to_str() ?? name.clone()
+}
+
+/// Parses a `crafting_material` string into `(MaterialKind, xxh64)`.
+pub fn parse_crafting_material(raw: str) -> (MaterialKind, u64) {
+    let s: str = raw.trim()
+    if s.is_empty() || s == "null" || s == "NULL" || s == "Null" {
+        return (.None, 0u64)
+    }
+    if s.starts_with("tag:") {
+        let rest: str = s[4u64..s.len()].clone()
+        let colon: u64 = rest.find(":") ?? rest.len()
+        if colon == 0u64 || colon + 1u64 >= rest.len() {
+            return (.None, 0u64)
+        }
+        return (.Tag, prim.id_hash_full(rest))
+    }
+    let colon: u64 = s.find(":") ?? s.len()
+    if colon == 0u64 || colon + 1u64 >= s.len() {
+        return (.None, 0u64)
+    }
+    (.Item, prim.id_hash_full(s))
+}
+
+/// Constructs a `JetpackDef` with derived `id`, `id_hash`, `display_name`, and parsed material.
+pub fn make_jetpack_def(
+    name: str,
+    tier_in: i32,
+    color_rgb: u32,
+    armor_points: i32,
+    enchantability: i32,
+    mat: str,
+    creative: bool,
+    disabled: bool,
+    rarity_in: u8,
+    toughness: f32,
+    knockback_res: f32,
+    curios: bool,
+    capacity: i32,
+    usage: i32,
+    speed_vert: f64,
+    accel_vert: f64,
+    speed_side: f64,
+    speed_hover_ascend: f64,
+    speed_hover_descend: f64,
+    speed_hover_slow: f64,
+    sprint_speed: f64,
+    sprint_speed_vert: f64,
+    sprint_fuel: f64,
+) -> JetpackDef {
+    let id: str = "ironjetpacks:$name"
+    let id_hash: u64 = prim.id_hash_full(id)
+    let dn: str = make_display_name(name)
+    let (mk, mh): (MaterialKind, u64) = parse_crafting_material(mat)
+    let tier: i32 = if creative { -1i32 } else { tier_in }
+    let rarity: u8 = if creative {
+        RARITY_EPIC
+    } else if rarity_in > RARITY_EPIC {
+        RARITY_COMMON
+    } else {
+        rarity_in
+    }
+    let cap_safe: i32 = if capacity < 0i32 { 0i32 } else { capacity }
+    let use_safe: i32 = if usage < 0i32 { 0i32 } else { usage }
+    let arm_safe: i32 = if armor_points < 0i32 { 0i32 } else { armor_points }
+    let enc_safe: i32 = if enchantability < 0i32 { 0i32 } else { enchantability }
+    JetpackDef {
+        id: move id
+        id_hash: id_hash
+        name: name.clone()
+        display_name: move dn
+        tier: tier
+        color_rgb: color_rgb & 0x00FF_FFFFu32
+        armor_points: arm_safe
+        enchantability: enc_safe
+        crafting_material: mat.clone()
+        mat_kind: mk
+        mat_hash: mh
+        creative: creative
+        disabled: disabled
+        rarity: rarity
+        toughness: if std.f32.is_finite(toughness) && toughness > 0.0f32 { toughness } else { 0.0f32 }
+        knockback_resistance: if std.f32.is_finite(knockback_res) && knockback_res > 0.0f32 { knockback_res } else { 0.0f32 }
+        curios: curios
+        capacity: cap_safe
+        usage: use_safe
+        speed_vert: speed_vert
+        accel_vert: accel_vert
+        speed_side: speed_side
+        speed_hover_ascend: speed_hover_ascend
+        speed_hover_descend: speed_hover_descend
+        speed_hover_slow: speed_hover_slow
+        sprint_speed: sprint_speed
+        sprint_speed_vert: sprint_speed_vert
+        sprint_fuel: sprint_fuel
+    }
+}
+
+/// Returns the sentinel `Jetpack.UNDEFINED` definition (matches upstream `0xFFF`, `curios = false`).
+pub fn jetpack_undefined() -> JetpackDef {
+    make_jetpack_def(
+        "undefined", 0i32, 0x000FFFu32, 0i32, 0i32, "null",
+        false, false, RARITY_COMMON, 0.0f32, 0.0f32, false,
+        0i32, 0i32, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64,
+    )
+}
+
+/// Returns all 14 default upstream jetpacks from `ModJetpacks.java` (26.1.2-9.0.4), sorted by tier.
+pub fn default_jetpacks() -> Vec<JetpackDef> {
+    let v: Vec<JetpackDef> = Vec.with_capacity<JetpackDef>(14u64)
+    v.push(make_jetpack_def("creative", -1i32, 0xCF1AE9u32, 8i32, 0i32, "null", true, false, RARITY_EPIC, 0.0f32, 0.0f32, true,
+        0i32, 0i32, 1.03f64, 0.17f64, 0.21f64, 0.45f64, 0.25f64, 0.0f64, 2.0f64, 1.5f64, 0.0f64))
+    v.push(make_jetpack_def("wood", 0i32, 0x83663Cu32, 1i32, 15i32, "tag:minecraft:planks", false, false, RARITY_COMMON, 0.0f32, 0.0f32, true,
+        20_000i32, 32i32, 0.18f64, 0.10f64, 0.06f64, 0.16f64, 0.25f64, 0.14f64, 1.0f64, 1.0f64, 1.0f64))
+    v.push(make_jetpack_def("stone", 1i32, 0x7F7F7Fu32, 2i32, 12i32, "tag:c:stones", false, false, RARITY_COMMON, 0.0f32, 0.0f32, true,
+        100_000i32, 70i32, 0.25f64, 0.11f64, 0.08f64, 0.18f64, 0.25f64, 0.1f64, 1.0f64, 1.0f64, 1.0f64))
+    v.push(make_jetpack_def("copper", 1i32, 0xEE825Bu32, 2i32, 12i32, "minecraft:copper_ingot", false, false, RARITY_COMMON, 0.0f32, 0.0f32, true,
+        250_000i32, 85i32, 0.29f64, 0.11f64, 0.1f64, 0.23f64, 0.25f64, 0.092f64, 1.05f64, 1.025f64, 1.4f64))
+    v.push(make_jetpack_def("iron", 2i32, 0xD8D8D8u32, 3i32, 9i32, "tag:c:ingots/iron", false, false, RARITY_COMMON, 0.0f32, 0.0f32, true,
+        800_000i32, 120i32, 0.41f64, 0.12f64, 0.14f64, 0.27f64, 0.25f64, 0.075f64, 1.1f64, 1.05f64, 2.1f64))
+    v.push(make_jetpack_def("bronze", 2i32, 0xDA9839u32, 3i32, 9i32, "tag:c:ingots/bronze", false, false, RARITY_COMMON, 0.0f32, 0.0f32, true,
+        800_000i32, 120i32, 0.41f64, 0.12f64, 0.14f64, 0.27f64, 0.25f64, 0.075f64, 1.1f64, 1.05f64, 2.1f64))
+    v.push(make_jetpack_def("silver", 2i32, 0x8B99A4u32, 3i32, 12i32, "tag:c:ingots/silver", false, false, RARITY_COMMON, 0.0f32, 0.0f32, true,
+        1_200_000i32, 150i32, 0.48f64, 0.13f64, 0.15f64, 0.3f64, 0.25f64, 0.07f64, 1.3f64, 1.15f64, 2.7f64))
+    v.push(make_jetpack_def("gold", 3i32, 0xF9EB59u32, 2i32, 25i32, "tag:c:ingots/gold", false, false, RARITY_COMMON, 0.0f32, 0.0f32, true,
+        10_000_000i32, 300i32, 0.61f64, 0.13f64, 0.15f64, 0.34f64, 0.25f64, 0.03f64, 1.5f64, 1.25f64, 3.2f64))
+    v.push(make_jetpack_def("steel", 3i32, 0x565656u32, 3i32, 15i32, "tag:c:ingots/steel", false, false, RARITY_COMMON, 0.0f32, 0.0f32, true,
+        12_000_000i32, 350i32, 0.67f64, 0.135f64, 0.155f64, 0.35f64, 0.25f64, 0.025f64, 1.5f64, 1.25f64, 3.2f64))
+    v.push(make_jetpack_def("electrum", 3i32, 0xF6F395u32, 2i32, 18i32, "tag:c:ingots/electrum", false, false, RARITY_COMMON, 0.0f32, 0.0f32, true,
+        10_000_000i32, 310i32, 0.79f64, 0.14f64, 0.17f64, 0.37f64, 0.25f64, 0.03f64, 1.6f64, 1.3f64, 3.5f64))
+    v.push(make_jetpack_def("invar", 3i32, 0xA4B2A9u32, 3i32, 15i32, "tag:c:ingots/invar", false, false, RARITY_COMMON, 0.0f32, 0.0f32, true,
+        12_000_000i32, 350i32, 0.61f64, 0.13f64, 0.15f64, 0.34f64, 0.25f64, 0.03f64, 1.5f64, 1.25f64, 3.2f64))
+    v.push(make_jetpack_def("diamond", 4i32, 0x4CF4E0u32, 4i32, 10i32, "tag:c:gems/diamond", false, false, RARITY_COMMON, 0.0f32, 0.0f32, true,
+        30_000_000i32, 650i32, 0.90f64, 0.15f64, 0.19f64, 0.41f64, 0.25f64, 0.005f64, 1.8f64, 1.4f64, 3.8f64))
+    v.push(make_jetpack_def("platinum", 4i32, 0xA6E9FFu32, 4i32, 12i32, "tag:c:ingots/platinum", false, false, RARITY_COMMON, 0.0f32, 0.0f32, true,
+        36_000_000i32, 720i32, 0.92f64, 0.155f64, 0.193f64, 0.42f64, 0.25f64, 0.005f64, 1.8f64, 1.4f64, 3.8f64))
+    v.push(make_jetpack_def("emerald", 5i32, 0x4DD979u32, 4i32, 15i32, "tag:c:gems/emerald", false, false, RARITY_COMMON, 0.0f32, 0.0f32, true,
+        48_000_000i32, 880i32, 1.03f64, 0.17f64, 0.21f64, 0.45f64, 0.25f64, 0.0f64, 2.0f64, 1.5f64, 4.0f64))
+    v
+}
+
+/// Ordered registry of enabled jetpacks and sorted non-negative tier numbers.
+pub struct JetpackRegistry {
+    /// Enabled jetpacks sorted by `tier` ascending (then deterministic order).
+    pub items: Vec<JetpackDef>
+    /// Sorted unique tiers `>= 0`.
+    pub tiers: Vec<i32>
+    /// Lowest registered tier `>= 0`, or `std.i32.MAX` when empty.
+    pub lowest_tier: i32
+    /// Sentinel returned when a lookup misses.
+    pub undefined: JetpackDef
+}
+
+/// Builds an empty `JetpackRegistry`.
+pub fn registry_empty() -> JetpackRegistry {
+    JetpackRegistry {
+        items: Vec.new<JetpackDef>()
+        tiers: Vec.new<i32>()
+        lowest_tier: std.i32.MAX
+        undefined: jetpack_undefined()
+    }
+}
+
+/// Builds a `JetpackRegistry` populated with all 14 upstream default jetpacks.
+pub fn registry_default() -> JetpackRegistry {
+    let r: JetpackRegistry = registry_empty()
+    let defs: Vec<JetpackDef> = default_jetpacks()
+    registry_replace_all(mut r, defs.view_of())
+    r
+}
+
+/// Deep-clones a `JetpackRegistry`.
+pub fn registry_clone(r: JetpackRegistry) -> JetpackRegistry {
+    let out: JetpackRegistry = registry_empty()
+    registry_replace_all(mut out, r.items.view_of())
+    out
+}
+
+/// Registers one non-disabled `JetpackDef`, rejecting duplicates and overflow past `MAX_JETPACKS`.
+pub fn registry_register(mut r: JetpackRegistry, j: JetpackDef) -> bool {
+    if j.disabled || r.items.len() >= MAX_JETPACKS {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < r.items.len() {
+        if r.items[i].id_hash == j.id_hash {
+            return false
+        }
+        i += 1u64
+    }
+    let tier: i32 = j.tier
+    r.items.push(jetpack_clone(j))
+    if tier > -1i32 {
+        let has: bool = false
+        let k: u64 = 0u64
+        while k < r.tiers.len() {
+            if r.tiers[k] == tier {
+                has = true
+                break
+            }
+            k += 1u64
+        }
+        if !has {
+            r.tiers.push(tier)
+            // Insertion sort on small `tiers` vec.
+            let p: u64 = r.tiers.len() - 1u64
+            while p > 0u64 && r.tiers[p - 1u64] > r.tiers[p] {
+                let tmp: i32 = r.tiers[p - 1u64]
+                r.tiers[p - 1u64] = r.tiers[p]
+                r.tiers[p] = tmp
+                p -= 1u64
+            }
+        }
+        if tier < r.lowest_tier {
+            r.lowest_tier = tier
+        }
+    }
+    true
+}
+
+/// Replaces all entries in `r` with the enabled entries of `list`, stably sorted by `tier`.
+pub fn registry_replace_all(mut r: JetpackRegistry, list: [JetpackDef]) {
+    r.items.clear()
+    r.tiers.clear()
+    r.lowest_tier = std.i32.MAX
+    let order: Vec<u64> = Vec.with_capacity<u64>(list.len())
+    let i: u64 = 0u64
+    while i < list.len() {
+        if !list[i].disabled {
+            order.push(i)
+        }
+        i += 1u64
+    }
+    // Stable insertion sort by `tier`.
+    let a: u64 = 1u64
+    while a < order.len() {
+        let key: u64 = order[a]
+        let kt: i32 = list[key].tier
+        let b: u64 = a
+        while b > 0u64 && list[order[b - 1u64]].tier > kt {
+            order[b] = order[b - 1u64]
+            b -= 1u64
+        }
+        order[b] = key
+        a += 1u64
+    }
+    let k: u64 = 0u64
+    while k < order.len() {
+        let _ = registry_register(mut r, list[order[k]])
+        k += 1u64
+    }
+}
+
+/// Finds the index of `id_hash` inside `r.items` without heap allocation.
+@budget(max_heap_allocs: 0)
+pub fn registry_find_index(r: JetpackRegistry, id_hash: u64) -> Option<u64> {
+    if id_hash == 0u64 {
+        return .None
+    }
+    let i: u64 = 0u64
+    while i < r.items.len() {
+        if r.items[i].id_hash == id_hash {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Finds the index of a jetpack by short `name` (or full `"ironjetpacks:<name>"`).
+@budget(max_heap_allocs: 0)
+pub fn registry_find_by_name(r: JetpackRegistry, name: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < r.items.len() {
+        if r.items[i].name == name || r.items[i].id == name {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Returns a cloned `JetpackDef` for `id_hash`, or `UNDEFINED` if missing.
+pub fn registry_get(r: JetpackRegistry, id_hash: u64) -> JetpackDef {
+    match registry_find_index(r, id_hash) {
+        .Some(idx) => jetpack_clone(r.items[idx]),
+        .None => jetpack_clone(r.undefined),
+    }
+}
+
+/// Returns `true` when `tier` is present in `r.tiers`.
+@budget(max_heap_allocs: 0)
+pub fn registry_has_tier(r: JetpackRegistry, tier: i32) -> bool {
+    let i: u64 = 0u64
+    while i < r.tiers.len() {
+        if r.tiers[i] == tier {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Returns the coil item hash for `tier` (exact upstream `JetpackRegistry.getCoilForTier`).
+@budget(max_heap_allocs: 0)
+pub fn registry_coil_for_tier(r: JetpackRegistry, h: CachedHashes, tier: i32) -> u64 {
+    let count: u64 = r.tiers.len()
+    if count == 0u64 {
+        return h.item_basic_coil
+    }
+    let idx_i: i64 = -1i64
+    let i: u64 = 0u64
+    while i < count {
+        if r.tiers[i] == tier {
+            idx_i = i.to_i64()
+            break
+        }
+        i += 1u64
+    }
+    if idx_i < 0i64 {
+        return h.item_basic_coil
+    }
+    let ratio: f32 = idx_i.to_f32() / count.to_f32()
+    if ratio > 0.75f32 {
+        h.item_ultimate_coil
+    } else if ratio > 0.5f32 {
+        h.item_elite_coil
+    } else if ratio > 0.25f32 {
+        h.item_advanced_coil
+    } else {
+        h.item_basic_coil
+    }
+}
+
+/// Parses a 1..=6 (or optional `#` / `0x` prefixed, up to 8) hex RGB string.
+pub fn parse_hex_rgb(raw: str) -> Option<u32> {
+    let s: str = raw.trim()
+    let start: u64 = if s.starts_with("#") {
+        1u64
+    } else if s.starts_with("0x") || s.starts_with("0X") {
+        2u64
+    } else {
+        0u64
+    }
+    let n: u64 = s.len() - start
+    if n == 0u64 || n > 8u64 {
+        return .None
+    }
+    let acc: u32 = 0u32
+    let i: u64 = start
+    while i < s.len() {
+        let c: u8 = s.byte(i)
+        let d: u32 = if c >= '0' && c <= '9' {
+            (c - '0').to_u32()
+        } else if c >= 'a' && c <= 'f' {
+            (c - 'a' + 10u8).to_u32()
+        } else if c >= 'A' && c <= 'F' {
+            (c - 'A' + 10u8).to_u32()
+        } else {
+            return .None
+        }
+        acc = (acc << 4u32) | d
+        i += 1u64
+    }
+    .Some(acc & 0x00FF_FFFFu32)
+}
+
+/// Formats a 24-bit RGB integer as lowercase hex without leading zeros (matches `Integer.toHexString`).
+pub fn format_hex_rgb(rgb: u32) -> str {
+    let v: u32 = rgb & 0x00FF_FFFFu32
+    if v == 0u32 {
+        return "0"
+    }
+    let digits: str = "0123456789abcdef"
+    let buf: [u8; 6] = [0u8; 6]
+    let len: u64 = 0u64
+    let cur: u32 = v
+    while cur > 0u32 && len < 6u64 {
+        buf[len] = digits.byte((cur & 0xFu32).to_u64())
+        cur = cur >> 4u32
+        len += 1u64
+    }
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(len)
+    let i: u64 = len
+    while i > 0u64 {
+        i -= 1u64
+        out.push_byte(buf[i])
+    }
+    out.to_str() ?? "0"
+}
+
+priv fn jf_str(root: std.json.Cursor, key: str) -> Option<str> {
+    let c: std.json.Cursor = try { root.field(key)? } catch { std.json.Bad { .. } => return .None }
+    let s: str = try { c.as_str()? } catch { std.json.Bad { .. } => return .None }
+    .Some(s)
+}
+
+priv fn jf_bool(root: std.json.Cursor, key: str) -> Option<bool> {
+    let c: std.json.Cursor = try { root.field(key)? } catch { std.json.Bad { .. } => return .None }
+    let b: bool = try { c.as_bool()? } catch { std.json.Bad { .. } => return .None }
+    .Some(b)
+}
+
+priv fn jf_i32(root: std.json.Cursor, key: str) -> Option<i32> {
+    let c: std.json.Cursor = try { root.field(key)? } catch { std.json.Bad { .. } => return .None }
+    let v: i64 = try { c.as_i64()? } catch { std.json.Bad { .. } => return .None }
+    if v < -2147483648i64 || v > 2147483647i64 {
+        return .None
+    }
+    .Some(v.to_i32())
+}
+
+priv fn jf_f64(root: std.json.Cursor, key: str) -> Option<f64> {
+    let c: std.json.Cursor = try { root.field(key)? } catch { std.json.Bad { .. } => return .None }
+    let v: f64 = try { c.as_f64()? } catch { std.json.Bad { .. } => return .None }
+    if !std.f64.is_finite(v) {
+        return .None
+    }
+    .Some(v)
+}
+
+/// Parses one jetpack JSON document (upstream `Jetpack.fromJson` 26.1.2-9.0.4 schema).
+/// Accepts `accessories` as an optional alias when `curios` is omitted.
+/// Fails closed (`.None`) on oversized, malformed, non-finite, or out-of-range inputs.
+pub fn parse_jetpack_json(raw: [u8]) -> Option<JetpackDef> {
+    if raw.is_empty() || raw.len() > MAX_JETPACK_JSON_BYTES {
+        return .None
+    }
+    let root: std.json.Cursor = std.json.Cursor.new(raw)
+    let kind: std.json.Kind = try { root.kind()? } catch { std.json.Bad { .. } => return .None }
+    if !(kind is .Object) {
+        return .None
+    }
+    let .Some(name) = jf_str(root, "name") else { return .None }
+    if !is_valid_jetpack_name(name) {
+        return .None
+    }
+    let .Some(disable) = jf_bool(root, "disable") else { return .None }
+    let .Some(tier) = jf_i32(root, "tier") else { return .None }
+    if tier < -1i32 || tier > 1024i32 {
+        return .None
+    }
+    let .Some(color_s) = jf_str(root, "color") else { return .None }
+    let .Some(color_rgb) = parse_hex_rgb(color_s) else { return .None }
+    let .Some(armor_points) = jf_i32(root, "armor_points") else { return .None }
+    let .Some(enchantability) = jf_i32(root, "enchantability") else { return .None }
+    let .Some(mat) = jf_str(root, "crafting_material") else { return .None }
+    if mat.len() > MAX_MATERIAL_BYTES {
+        return .None
+    }
+    let .Some(creative) = jf_bool(root, "creative") else { return .None }
+    let .Some(rarity_i) = jf_i32(root, "rarity") else { return .None }
+    if rarity_i < 0i32 || rarity_i > 3i32 {
+        return .None
+    }
+    let .Some(toughness_d) = jf_f64(root, "toughness") else { return .None }
+    let .Some(kb_d) = jf_f64(root, "knockback_resistance") else { return .None }
+    let curios: bool = match jf_bool(root, "curios") {
+        .Some(b) => b,
+        .None => match jf_bool(root, "accessories") {
+            .Some(b) => b,
+            .None => return .None,
+        },
+    }
+    let .Some(capacity) = jf_i32(root, "capacity") else { return .None }
+    let .Some(usage) = jf_i32(root, "usage") else { return .None }
+    if capacity < 0i32 || usage < 0i32 || armor_points < 0i32 || enchantability < 0i32 {
+        return .None
+    }
+    let .Some(speed_vert) = jf_f64(root, "vertical_speed") else { return .None }
+    let .Some(accel_vert) = jf_f64(root, "vertical_acceleration") else { return .None }
+    let .Some(speed_side) = jf_f64(root, "horizontal_speed") else { return .None }
+    let .Some(speed_hover_ascend) = jf_f64(root, "hover_ascend_speed") else { return .None }
+    let .Some(speed_hover_descend) = jf_f64(root, "hover_descend_speed") else { return .None }
+    let .Some(speed_hover_slow) = jf_f64(root, "hover_speed") else { return .None }
+    let .Some(sprint_speed) = jf_f64(root, "sprint_horizontal_speed_multiplier") else { return .None }
+    let .Some(sprint_speed_vert) = jf_f64(root, "sprint_vertical_speed_multiplier") else { return .None }
+    let .Some(sprint_fuel) = jf_f64(root, "sprint_fuel_usage_multiplier") else { return .None }
+    if speed_vert < 0.0f64 || accel_vert < 0.0f64 || speed_side < 0.0f64
+        || speed_hover_ascend < 0.0f64 || speed_hover_descend < 0.0f64 || speed_hover_slow < 0.0f64
+        || sprint_speed < 0.0f64 || sprint_speed_vert < 0.0f64 || sprint_fuel < 0.0f64
+    {
+        return .None
+    }
+    if speed_vert > 10.0f64 || accel_vert > 10.0f64 || speed_side > 10.0f64
+        || speed_hover_ascend > 10.0f64 || speed_hover_descend > 10.0f64 || speed_hover_slow > 10.0f64
+        || sprint_speed > 10.0f64 || sprint_speed_vert > 10.0f64 || sprint_fuel > 100.0f64
+    {
+        return .None
+    }
+    .Some(make_jetpack_def(
+        name, tier, color_rgb, armor_points, enchantability, mat,
+        creative, disable, rarity_i.to_u8(),
+        toughness_d.to_f32(), kb_d.to_f32(), curios,
+        capacity, usage,
+        speed_vert, accel_vert, speed_side,
+        speed_hover_ascend, speed_hover_descend, speed_hover_slow,
+        sprint_speed, sprint_speed_vert, sprint_fuel,
+    ))
+}
+
+/// Encodes `j` as a JSON string matching upstream `Jetpack.toJson()` (26.1.2-9.0.4).
+pub fn encode_jetpack_json(j: JetpackDef) -> str {
+    let hex: str = format_hex_rgb(j.color_rgb)
+    let dis: str = bool_str(j.disabled)
+    let cr: str = bool_str(j.creative)
+    let cu: str = bool_str(j.curios)
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(512u64)
+    b.push_str("{\"name\":\"")
+    b.push_str(j.name)
+    b.push_str("\",\"disable\":")
+    b.push_str(dis)
+    b.push_str(",\"tier\":")
+    b.push_i64(j.tier.to_i64())
+    b.push_str(",\"color\":\"")
+    b.push_str(hex)
+    b.push_str("\",\"armor_points\":")
+    b.push_i64(j.armor_points.to_i64())
+    b.push_str(",\"enchantability\":")
+    b.push_i64(j.enchantability.to_i64())
+    b.push_str(",\"crafting_material\":\"")
+    b.push_str(j.crafting_material)
+    b.push_str("\",\"creative\":")
+    b.push_str(cr)
+    b.push_str(",\"rarity\":")
+    b.push_u64(j.rarity.to_u64())
+    b.push_str(",\"toughness\":")
+    b.push_str(format_stat_f64(j.toughness.to_f64()))
+    b.push_str(",\"knockback_resistance\":")
+    b.push_str(format_stat_f64(j.knockback_resistance.to_f64()))
+    b.push_str(",\"curios\":")
+    b.push_str(cu)
+    b.push_str(",\"capacity\":")
+    b.push_i64(j.capacity.to_i64())
+    b.push_str(",\"usage\":")
+    b.push_i64(j.usage.to_i64())
+    b.push_str(",\"vertical_speed\":")
+    b.push_str(format_stat_f64(j.speed_vert))
+    b.push_str(",\"vertical_acceleration\":")
+    b.push_str(format_stat_f64(j.accel_vert))
+    b.push_str(",\"horizontal_speed\":")
+    b.push_str(format_stat_f64(j.speed_side))
+    b.push_str(",\"hover_ascend_speed\":")
+    b.push_str(format_stat_f64(j.speed_hover_ascend))
+    b.push_str(",\"hover_descend_speed\":")
+    b.push_str(format_stat_f64(j.speed_hover_descend))
+    b.push_str(",\"hover_speed\":")
+    b.push_str(format_stat_f64(j.speed_hover_slow))
+    b.push_str(",\"sprint_horizontal_speed_multiplier\":")
+    b.push_str(format_stat_f64(j.sprint_speed))
+    b.push_str(",\"sprint_vertical_speed_multiplier\":")
+    b.push_str(format_stat_f64(j.sprint_speed_vert))
+    b.push_str(",\"sprint_fuel_usage_multiplier\":")
+    b.push_str(format_stat_f64(j.sprint_fuel))
+    b.push_byte('}')
+    b.to_str() ?? "{}"
+}
+
+priv fn upsert_def(mut list: Vec<JetpackDef>, def: JetpackDef) {
+    let i: u64 = 0u64
+    while i < list.len() {
+        if list[i].id_hash == def.id_hash {
+            list[i] = jetpack_clone(def)
+            return
+        }
+        i += 1u64
+    }
+    if list.len() < MAX_JETPACKS {
+        list.push(jetpack_clone(def))
+    }
+}
+
+priv fn parse_resource_listing(text: str) -> Vec<(str, u32)> {
+    let out: Vec<(str, u32)> = Vec.new<(str, u32)>()
+    let lines: Vec<str> = text.split("\n")
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let ln: str = lines[i].trim()
+        if !ln.is_empty() {
+            let tab: u64 = ln.find("\t") ?? ln.len()
+            if tab > 0u64 && tab + 1u64 < ln.len() {
+                let id: str = ln[0u64..tab].trim()
+                let ds: str = ln[(tab + 1u64)..ln.len()].trim()
+                let dp: u64 = std.num.parse_u64(ds) ?? 0u64
+                if !id.is_empty() && dp > 0u64 && dp <= 256u64 {
+                    out.push((id, dp.to_u32()))
+                }
+            }
+        }
+        i += 1u64
+    }
+    out
+}
+
+priv fn list_jetpack_resources() -> Vec<(str, u32)> needs { marrow.Data } {
+    let empty: [u8; 0] = []
+    let attempt: u32 = 0u32
+    while attempt < 3u32 {
+        attempt += 1u32
+        let total: i64 = marrow.Data.list_data_resources(marrow.DATA_DOMAIN_SERVER, DATA_JETPACKS_DIR, ".json", mut empty)
+        if total <= 0i64 || total.to_u64() > marrow.DATA_RESOURCE_MAX_BYTES {
+            return Vec.new<(str, u32)>()
+        }
+        let buf: Vec<u8> = Vec.filled<u8>(total.to_u64(), 0u8)
+        let got: i64 = marrow.Data.list_data_resources(marrow.DATA_DOMAIN_SERVER, DATA_JETPACKS_DIR, ".json", mut buf.view_of_mut())
+        if got == marrow.DATA_RES_ERR_CHANGED {
+            continue
+        }
+        if got <= 0i64 || got > total {
+            return Vec.new<(str, u32)>()
+        }
+        let .Ok { value: text } = (try std.text.from_utf8_slice(buf.view_of()[0u64..got.to_u64()])) else {
+            return Vec.new<(str, u32)>()
+        }
+        return parse_resource_listing(text)
+    }
+    Vec.new<(str, u32)>()
+}
+
+priv fn read_jetpack_resource(id: str, stack_index: u32) -> Option<Vec<u8>> needs { marrow.Data } {
+    let empty: [u8; 0] = []
+    let total: i64 = marrow.Data.read_data_resource(marrow.DATA_DOMAIN_SERVER, id, stack_index, mut empty)
+    if total <= 0i64 || total.to_u64() > MAX_JETPACK_JSON_BYTES {
+        return .None
+    }
+    let buf: Vec<u8> = Vec.filled<u8>(total.to_u64(), 0u8)
+    let got: i64 = marrow.Data.read_data_resource(marrow.DATA_DOMAIN_SERVER, id, stack_index, mut buf.view_of_mut())
+    if got <= 0i64 || got > total {
+        return .None
+    }
+    if got.to_u64() < buf.len() {
+        return .Some(buf.slice(0u64, got.to_u64()))
+    }
+    .Some(move buf)
+}
+
+/// Loads all stacked `data/<ns>/ironjetpacks/jetpacks/*.json` resources bottom-to-top
+/// on top of the 14 built-in defaults (so datapacks can add, override, or disable
+/// any jetpack with `"disable": true`). Returns `(loaded_count, error_count)`.
+pub fn registry_reload_from_data(mut r: JetpackRegistry) -> (u32, u32) needs { marrow.Data } {
+    let merged: Vec<JetpackDef> = default_jetpacks()
+    let entries: Vec<(str, u32)> = list_jetpack_resources()
+    let errs: u32 = 0u32
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let (id, depth): (str, u32) = (entries[i].0.clone(), entries[i].1)
+        let si: u32 = 0u32
+        while si < depth {
+            if read_jetpack_resource(id, si) is .Some(raw) {
+                match parse_jetpack_json(raw.view_of()) {
+                    .Some(def) => upsert_def(mut merged, def),
+                    .None => { errs += 1u32 },
+                }
+            }
+            si += 1u32
+        }
+        i += 1u64
+    }
+    registry_replace_all(mut r, merged.view_of())
+    (r.items.len().to_u32(), errs)
+}

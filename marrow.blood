@@ -1,0 +1,141 @@
+// Unofficial Marrow port of BlakeBr0/IronJetpacks (26.1.2-9.0.4, MIT).
+// Not made by, endorsed by, or affiliated with BlakeBr0 or upstream contributors.
+Mod {
+    id: "ironjetpacks"
+    name: "Iron Jetpacks (Unofficial Marrow Port)"
+    version: "0.0.1"
+    description: "Customizable FE-powered jetpacks with 14 default tiers, data-driven JSON definitions, hover and throttle controls, 3D tinted worn models, HUD gauge, upgrade crafting, and Accessories back-slot support. Unofficial Marrow port of BlakeBr0/IronJetpacks (26.1.2-9.0.4)."
+    side: .Both
+    sdk: "^0.3.7"
+    mc: ["26.4.1"]
+    license: "MIT"
+    icon: "assets/ironjetpacks/icon.png"
+    homepage: "https://github.com/MarrowMC/ironjetpacks"
+    issues: "https://github.com/MarrowMC/ironjetpacks/issues"
+    repo: "https://github.com/MarrowMC/ironjetpacks"
+    authors: ["MarrowMC", "BlakeBr0 (upstream)"]
+    contributors: [
+        Credit { name: "MarrowMC (unofficial port)", role: "Author", homepage: "https://github.com/MarrowMC/ironjetpacks" },
+        Credit { name: "BlakeBr0 (upstream)", role: "Author", homepage: "https://github.com/BlakeBr0/IronJetpacks" },
+        Credit { name: "Tonius (upstream credit)", role: "Contributor" },
+        Credit { name: "Tomson124 (upstream credit)", role: "Contributor" }
+    ]
+    links: [
+        Link { key: "ironjetpacks.upstream", url: "https://github.com/BlakeBr0/IronJetpacks" }
+    ]
+    namespaces: ["ironjetpacks"]
+    has_config_screen: true
+    client_config: [
+        "jetpackSounds",
+        "jetpackParticles",
+        "advancedTooltips",
+        "hud.enable",
+        "hud.position",
+        "hud.offsetX",
+        "hud.offsetY",
+        "hud.animationSpeed",
+        "hud.showOverChat"
+    ]
+    caps: [.Render, .WorldRead, .WorldWrite, .Input, .Hud, .Assets, .Net, .Save]
+    hooks: [
+        .Init,
+        .Shutdown,
+        .ClientTick,
+        .ServerTick,
+        .Input,
+        .Hud2d,
+        .HudPhase,
+        .ItemTooltip,
+        .PlayerJoin,
+        .PlayerLeave,
+        .CraftEval,
+        .NetC2s,
+        .NetS2c,
+        .WorldLoad,
+        .ConfigReload,
+        .CommandExec,
+        .ClientCommand,
+        .ScreenLifecycle,
+    ]
+    commands: [
+        Command {
+            name: "ironjetpacks"
+            side: .Server
+            perm_level: 0
+            executable: true
+            children: [
+                Literal { name: "help", perm_level: 0, executable: true },
+                Literal { name: "config", perm_level: 0, executable: true },
+                Literal { name: "list", perm_level: 0, executable: true },
+                Literal { name: "get", perm_level: 0, executable: true },
+                Literal {
+                    name: "set"
+                    perm_level: 0
+                    children: [
+                        Arg {
+                            name: "key"
+                            kind: .Word
+                            suggestions: [
+                                "jetpackSounds",
+                                "jetpackParticles",
+                                "advancedTooltips",
+                                "hud.enable",
+                                "hud.position",
+                                "hud.offsetX",
+                                "hud.offsetY",
+                                "hud.animationSpeed",
+                                "hud.showOverChat",
+                                "enchantableJetpacks",
+                                "curiosIntegration",
+                                "recipe.cells",
+                                "recipe.thrusters",
+                                "recipe.capacitors",
+                                "recipe.jetpacks"
+                            ]
+                            children: [
+                                Arg { name: "value", kind: .Word, executable: true, suggestions: ["true", "false", "0", "1", "2", "3", "4", "5"] }
+                            ]
+                        }
+                    ]
+                },
+                Literal {
+                    name: "give"
+                    perm_level: 2
+                    children: [
+                        Arg {
+                            name: "jetpack"
+                            kind: .Word
+                            executable: true
+                            suggestions: [
+                                "wood", "stone", "copper", "iron", "gold", "diamond", "emerald", "creative",
+                                "bronze", "silver", "steel", "electrum", "invar", "platinum"
+                            ]
+                            children: [
+                                Arg {
+                                    name: "kind"
+                                    kind: .Word
+                                    executable: true
+                                    suggestions: ["jetpack", "cell", "thruster", "capacitor"]
+                                    children: [
+                                        Arg { name: "energy", kind: .Int, min: 0, max: 2147483647, executable: true }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+                Literal {
+                    name: "charge"
+                    perm_level: 2
+                    executable: true
+                    children: [
+                        Arg { name: "amount", kind: .Int, min: 0, max: 2147483647, executable: true }
+                    ]
+                },
+                Literal { name: "reload", perm_level: 2, executable: true },
+                Literal { name: "reset", perm_level: 2, executable: true }
+            ]
+        }
+    ]
+    deps: []
+}

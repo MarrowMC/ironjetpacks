@@ -1,0 +1,390 @@
+namespace ironjetpacks
+
+// Pure unit, property, codec, JSON, flight physics, energy conservation, HUD,
+// protocol, accessories IPC, and `@budget(max_heap_allocs: 0)` tests.
+
+@budget(max_heap_allocs: 0)
+priv fn approx(a: f64, b: f64, eps: f64) -> bool {
+    let d: f64 = if a > b { a - b } else { b - a }
+    d <= eps
+}
+
+test "content_registration_builds_valid_mcnt" {
+    let b: content.ContentPackBuilder = content.ContentPackBuilder.new()
+    register_content(mut b)
+    let raw: Vec<u8> = b.finish()
+    assert raw.len() > 64u64
+    let h: CachedHashes = cached_hashes_new()
+    assert param_item_kind(h, h.item_jetpack) == .Some(.Jetpack)
+    assert param_item_kind(h, h.item_cell) == .Some(.Cell)
+    assert param_item_kind(h, h.item_thruster) == .Some(.Thruster)
+    assert param_item_kind(h, h.item_capacitor) == .Some(.Capacitor)
+    assert param_item_kind(h, h.item_strap).is_none()
+}
+
+test "default_registry_14_jetpacks_and_coil_tiers" {
+    let r: JetpackRegistry = registry_default()
+    let h: CachedHashes = cached_hashes_new()
+    assert r.items.len() == 14u64
+    assert r.tiers.len() == 6u64
+    assert r.lowest_tier == 0i32
+    assert r.items[0u64].name == "creative"
+    assert r.items[0u64].creative
+    assert r.items[0u64].tier == -1i32
+    assert r.items[0u64].rarity == RARITY_EPIC
+
+    // Exact upstream `getCoilForTier` for 6 tiers [0,1,2,3,4,5]:
+    // 0/6=0, 1/6=0.167 -> basic; 2/6=0.333, 3/6=0.5 (NOT > 0.5!) -> advanced;
+    // 4/6=0.667 -> elite; 5/6=0.833 -> ultimate.
+    assert registry_coil_for_tier(r, h, 0i32) == h.item_basic_coil
+    assert registry_coil_for_tier(r, h, 1i32) == h.item_basic_coil
+    assert registry_coil_for_tier(r, h, 2i32) == h.item_advanced_coil
+    assert registry_coil_for_tier(r, h, 3i32) == h.item_advanced_coil
+    assert registry_coil_for_tier(r, h, 4i32) == h.item_elite_coil
+    assert registry_coil_for_tier(r, h, 5i32) == h.item_ultimate_coil
+
+    // Verify undefined sentinel.
+    let u: JetpackDef = registry_get(r, 0x1234u64)
+    assert u.name == "undefined"
+    assert !u.curios
+    assert u.color_rgb == 0x000FFFu32
+}
+
+test "jetpack_json_roundtrip_and_fail_closed" {
+    let defs: Vec<JetpackDef> = default_jetpacks()
+    let i: u64 = 0u64
+    while i < defs.len() {
+        let js: str = encode_jetpack_json(defs[i])
+        let .Some(rt) = parse_jetpack_json(js) else { assert false; return }
+        assert rt.id == defs[i].id
+        assert rt.tier == defs[i].tier
+        assert rt.color_rgb == defs[i].color_rgb
+        assert rt.armor_points == defs[i].armor_points
+        assert rt.enchantability == defs[i].enchantability
+        assert rt.creative == defs[i].creative
+        assert rt.rarity == defs[i].rarity
+        assert rt.curios == defs[i].curios
+        assert rt.capacity == defs[i].capacity
+        assert rt.usage == defs[i].usage
+        assert approx(rt.speed_vert, defs[i].speed_vert, 0.0001f64)
+        assert approx(rt.speed_hover_slow, defs[i].speed_hover_slow, 0.0001f64)
+        assert approx(rt.sprint_speed_vert, defs[i].sprint_speed_vert, 0.0001f64)
+        i += 1u64
+    }
+
+    // Custom JSON using `accessories` alias and `disable: true`.
+    let custom: str = "{\"name\":\"nether_star\",\"disable\":false,\"tier\":6,\"color\":\"ff55aa\",\"armor_points\":6,\"enchantability\":20,\"crafting_material\":\"minecraft:nether_star\",\"creative\":false,\"rarity\":2,\"toughness\":2.5,\"knockback_resistance\":0.1,\"accessories\":false,\"capacity\":100000000,\"usage\":1200,\"vertical_speed\":1.2,\"vertical_acceleration\":0.2,\"horizontal_speed\":0.25,\"hover_ascend_speed\":0.5,\"hover_descend_speed\":0.3,\"hover_speed\":0.0,\"sprint_horizontal_speed_multiplier\":2.2,\"sprint_vertical_speed_multiplier\":1.6,\"sprint_fuel_usage_multiplier\":4.5}"
+    let .Some(cj) = parse_jetpack_json(custom) else { assert false; return }
+    assert cj.display_name == "Nether Star"
+    assert !cj.curios
+    assert cj.color_rgb == 0xFF55AAu32
+    assert cj.mat_kind == .Item
+
+    // Corrupt / invalid inputs fail closed.
+    assert parse_jetpack_json("").is_none()
+    assert parse_jetpack_json("{not json").is_none()
+    assert parse_jetpack_json("[]").is_none()
+    assert parse_jetpack_json("{\"name\":\"BAD_UPPER\"}").is_none()
+    let bad_rar: str = custom.replace("\"rarity\":2", "\"rarity\":9")
+    assert parse_jetpack_json(bad_rar).is_none()
+    let bad_col: str = custom.replace("\"ff55aa\"", "\"zzzzzz\"")
+    assert parse_jetpack_json(bad_col).is_none()
+    let bad_neg: str = custom.replace("\"capacity\":100000000", "\"capacity\":-5")
+    assert parse_jetpack_json(bad_neg).is_none()
+    let bad_name: str = custom.replace("\"nether_star\"", "\"../escape\"")
+    assert parse_jetpack_json(bad_name).is_none()
+}
+
+test "flight_physics_and_energy_conservation" {
+    let r: JetpackRegistry = registry_default()
+    let iron: JetpackDef = registry_get(r, prim.id_hash_full("ironjetpacks:iron"))
+    let st: JetpackStats = jetpack_stats_of(iron)
+    let base: FlightTickInput = FlightTickInput {
+        stats: st
+        energy: 1000i32
+        engine_on: true
+        hover_on: false
+        throttle_pct: 100u8
+        inputs: IN_UP
+        vx: 0.0f64
+        vy: 0.0f64
+        vz: 0.0f64
+        yaw_deg: 0.0f32
+        on_ground: true
+        in_water: false
+        crouching: false
+        sprinting: false
+        fall_flying: false
+        player_creative: false
+        player_spectator: false
+    }
+
+    // Ascend from rest: motionY=0 < 0.3 -> accel = 0.12 * 2.5 = 0.30, capped by 0.41.
+    let o1: FlightTickOutput = step_jetpack_flight(base)
+    assert o1.active && o1.energy_changed
+    assert o1.energy_used == 120i32 && o1.new_energy == 880i32
+    assert approx(o1.vy, 0.30f64, 0.0001f64)
+
+    // Water slows max vertical speed to 0.4x (0.41 * 0.4 = 0.164).
+    let wat: FlightTickInput = base
+    wat.in_water = true
+    let ow: FlightTickOutput = step_jetpack_flight(wat)
+    assert approx(ow.vy, 0.164f64, 0.0001f64)
+
+    // Sprint drains usage * sprint_fuel (floor(120 * 2.1) = 252) and boosts vertical by 1.05.
+    let spr: FlightTickInput = base
+    spr.inputs = IN_UP | IN_SPRINT | IN_FORWARD
+    spr.sprinting = true
+    let os: FlightTickOutput = step_jetpack_flight(spr)
+    assert os.energy_used == 252i32
+    assert approx(os.vy, 0.30f64 * 1.05f64, 0.0001f64)
+    // Facing yaw=0 (+Z): forward boost = 0.14 * 1.1 = 0.154.
+    assert approx(os.vz, 0.154f64, 0.0001f64)
+    assert approx(os.vx, 0.0f64, 0.0001f64)
+
+    // Throttle 50% halves vertical and applies twice to forward (matching upstream).
+    let thr: FlightTickInput = base
+    thr.throttle_pct = 50u8
+    thr.inputs = IN_UP | IN_FORWARD
+    let ot: FlightTickOutput = step_jetpack_flight(thr)
+    assert approx(ot.vy, 0.15f64, 0.0001f64)
+    assert approx(ot.vz, 0.14f64 * 0.5f64 * 0.5f64, 0.0001f64)
+
+    // Hover idle (airborne) sinks at -speed_hover_slow (-0.075); holding down sinks at -0.25.
+    let hov: FlightTickInput = base
+    hov.hover_on = true
+    hov.on_ground = false
+    hov.inputs = 0u8
+    let oh: FlightTickOutput = step_jetpack_flight(hov)
+    assert oh.active && approx(oh.vy, -0.075f64, 0.0001f64)
+    hov.inputs = IN_DOWN
+    let ohd: FlightTickOutput = step_jetpack_flight(hov)
+    assert ohd.active && approx(ohd.vy, -0.25f64, 0.0001f64)
+    // Hover + up + down holds -speed_hover_slow.
+    hov.inputs = IN_UP | IN_DOWN
+    let ohud: FlightTickOutput = step_jetpack_flight(hov)
+    assert approx(ohud.vy, -0.075f64, 0.0001f64)
+    // Hover + fall_flying signals stop_fall_flying.
+    hov.fall_flying = true
+    let ohff: FlightTickOutput = step_jetpack_flight(hov)
+    assert ohff.stop_fall_flying
+
+    // Hover on ground without UP is idle (0 drain).
+    hov.on_ground = true
+    hov.inputs = 0u8
+    let ohg: FlightTickOutput = step_jetpack_flight(hov)
+    assert !ohg.active && !ohg.energy_changed && ohg.energy_used == 0i32
+
+    // Exact energy conservation loop down to 0 FE (and stops thrusting when 0).
+    let e: i32 = 500i32
+    let total_used: i32 = 0i32
+    let ticks: u32 = 0u32
+    while ticks < 10u32 {
+        let cur: FlightTickInput = base
+        cur.energy = e
+        let o: FlightTickOutput = step_jetpack_flight(cur)
+        assert o.new_energy >= 0i32
+        assert o.new_energy + o.energy_used == e
+        total_used += o.energy_used
+        e = o.new_energy
+        if e == 0i32 {
+            assert !o.active
+        }
+        ticks += 1u32
+    }
+    assert e == 0i32 && total_used == 500i32
+
+    // Engine off / spectator never thrust or drain.
+    let off: FlightTickInput = base
+    off.engine_on = false
+    assert !step_jetpack_flight(off).active
+    let sp: FlightTickInput = base
+    sp.player_spectator = true
+    assert !step_jetpack_flight(sp).active
+
+    // Creative jetpack and creative player never drain.
+    let cr_def: JetpackDef = registry_get(r, prim.id_hash_full("ironjetpacks:creative"))
+    let cr: FlightTickInput = base
+    cr.stats = jetpack_stats_of(cr_def)
+    cr.energy = 0i32
+    let ocr: FlightTickOutput = step_jetpack_flight(cr)
+    assert ocr.active && !ocr.energy_changed && ocr.energy_used == 0i32
+}
+
+test "codec_bars_throttle_formatting_and_nbt_id" {
+    assert increment_throttle_pct(90u8) == 100u8
+    assert increment_throttle_pct(100u8) == 100u8
+    assert decrement_throttle_pct(100u8) == 90u8
+    assert decrement_throttle_pct(20u8) == 10u8
+    assert decrement_throttle_pct(10u8) == 10u8
+    assert throttle_f64_to_pct(0.3f64 - 0.1f64) == 20u8
+
+    assert energy_bar_width(0i32, 100i32) == 0u8
+    assert energy_bar_width(50i32, 100i32) == 7u8
+    assert energy_bar_width(100i32, 100i32) == 13u8
+    assert energy_bar_rgb(0i32, 100i32) == 0x00FF_0000u32
+    assert energy_bar_rgb(50i32, 100i32) == 0x00FF_FF00u32
+    assert energy_bar_rgb(100i32, 100i32) == 0x0000_FF00u32
+
+    assert energy_bar_state(0i32, 100i32, false) == 0u8
+    assert energy_bar_state(1i32, 100i32, false) == 1u8
+    assert energy_bar_state(20i32, 100i32, false) == 1u8
+    assert energy_bar_state(21i32, 100i32, false) == 2u8
+    assert energy_bar_state(41i32, 100i32, false) == 3u8
+    assert energy_bar_state(61i32, 100i32, false) == 4u8
+    assert energy_bar_state(81i32, 100i32, false) == 5u8
+    assert energy_bar_state(0i32, 0i32, true) == 5u8
+
+    assert effective_rarity(RARITY_COMMON, true) == RARITY_RARE
+    assert effective_rarity(RARITY_UNCOMMON, true) == RARITY_RARE
+    assert effective_rarity(RARITY_RARE, true) == RARITY_EPIC
+    assert effective_rarity(RARITY_EPIC, true) == RARITY_EPIC
+
+    assert format_number_commas(0i32) == "0"
+    assert format_number_commas(999i32) == "999"
+    assert format_number_commas(800_000i32) == "800,000"
+    assert format_number_commas(48_000_000i32) == "48,000,000"
+
+    assert format_hud_fuel(true, 0i32, "Infinite") == "Infinite FE"
+    assert format_hud_fuel(false, 500i32, "Infinite") == "500 FE"
+    assert format_hud_fuel(false, 800_000i32, "Infinite") == "800k FE"
+    assert format_hud_fuel(false, 10_000_000i32, "Infinite") == "10M FE"
+    assert format_hud_fuel(false, 1_250_000i32, "Infinite") == "1.2M FE"
+    assert format_hud_fuel(false, 1_500_000_000i32, "Infinite") == "1.5G FE"
+
+    assert format_stat_f64(0.0f64) == "0.0"
+    assert format_stat_f64(0.1f64) == "0.1"
+    assert format_stat_f64(0.092f64) == "0.092"
+    assert format_stat_f64(1.025f64) == "1.025"
+
+    // Minimal named-root binary NBT: { "other": 7i, "ironjetpacks_id": "ironjetpacks:iron" }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_byte(10u8); b.push_u16_be(0u16)
+    b.push_byte(3u8); b.push_u16_be(5u16); b.push_str("other"); b.push_u32_be(7u32)
+    b.push_byte(8u8); b.push_u16_be(15u16); b.push_str("ironjetpacks_id")
+    b.push_u16_be(17u16); b.push_str("ironjetpacks:iron")
+    b.push_byte(0u8)
+    let raw: Vec<u8> = std.bytes.Bytes.into_vec(move b)
+    assert parse_custom_data_jetpack_id_hash(raw.view_of()) == prim.id_hash_full("ironjetpacks:iron")
+    assert parse_custom_data_jetpack_id_hash([10u8, 0u8, 0u8, 8u8, 0xFFu8]) == 0u64
+}
+
+test "protocol_roundtrip_and_spoof_rejection" {
+    let msgs: [C2sMsg; 8] = [
+        .ToggleEngine,
+        .ToggleHover,
+        .ToggleHud,
+        .IncrementThrottle,
+        .DecrementThrottle,
+        .UpdateInput { bits: IN_UP | IN_FORWARD | IN_SPRINT },
+        .RequestSync,
+        .SetCommonConfig { bits: 0x2Au8 },
+    ]
+    let i: u64 = 0u64
+    while i < 8u64 {
+        let enc: Vec<u8> = encode_c2s(msgs[i])
+        assert decode_c2s(enc.view_of()) == .Some(msgs[i])
+        i += 1u64
+    }
+    // Reject wrong version, trailing bytes, reserved bits, empty.
+    assert decode_c2s([]).is_none()
+    assert decode_c2s([2u8, 1u8]).is_none()
+    assert decode_c2s([1u8, 1u8, 0u8]).is_none()
+    assert decode_c2s([1u8, 6u8, 0x80u8]).is_none()
+    assert decode_c2s([1u8, 8u8, 0x40u8]).is_none()
+    assert decode_c2s([1u8, 99u8]).is_none()
+
+    // S2C SyncJetpacks roundtrip (all 14 defaults).
+    let defs: Vec<JetpackDef> = default_jetpacks()
+    let .Some(pkt) = encode_s2c_sync_jetpacks(defs.view_of()) else { assert false; return }
+    let .Some(.SyncJetpacks { items }) = decode_s2c(pkt.view_of()) else { assert false; return }
+    assert items.len() == 14u64
+    assert items[0u64].name == "creative" && items[13u64].name == "emerald"
+    // Truncated S2C rejected.
+    assert decode_s2c(pkt.view_of()[0u64..(pkt.len() - 1u64)]).is_none()
+
+    // Rate limiter.
+    let rl: RateLimiter = rate_limiter_new()
+    assert !rate_limiter_allow(mut rl, 0u32, 1u64)
+    let k: u16 = 0u16
+    while k < MAX_C2S_PER_TICK {
+        assert rate_limiter_allow(mut rl, 7u32, 1u64)
+        k += 1u16
+    }
+    assert !rate_limiter_allow(mut rl, 7u32, 1u64)
+    assert rate_limiter_allow(mut rl, 7u32, 2u64)
+}
+
+test "hud_positions_animation_and_visibility" {
+    let p0: HudPos = compute_hud_pos(0u8, 640i32, 360i32, 0i32, 0i32, 0.0f64) ?? HudPos { x: 0i32, y: 0i32, side: 9u8 }
+    assert p0.x == 10i32 && p0.y == 30i32 && p0.side == 0u8
+    let p5: HudPos = compute_hud_pos(5u8, 640i32, 360i32, 4i32, -2i32, 0.5f64) ?? HudPos { x: 0i32, y: 0i32, side: 9u8 }
+    assert p5.x == 640i32 - 8i32 - 4i32 + 35i32 && p5.y == 328i32 && p5.side == 1u8
+    assert compute_hud_pos(6u8, 640i32, 360i32, 0i32, 0i32, 0.0f64).is_none()
+
+    let a: HudAnimState = hud_anim_new()
+    assert approx(hud_anim_step(mut a, false, 0.25f64), 0.25f64, 0.0001f64)
+    assert approx(hud_anim_step(mut a, true, 0.5f64), 0.0f64, 0.0001f64)
+    hud_anim_hide(mut a)
+    assert approx(a.progress, 1.0f64, 0.0001f64)
+
+    let cfg: Config = config_default()
+    assert hud_is_visible(cfg, 0u32)
+    assert !hud_is_visible(cfg, marrow.HUD_BAR_FLAG_HUD_HIDDEN)
+    assert !hud_is_visible(cfg, marrow.HUD_BAR_FLAG_DEBUG_OPEN)
+    assert !hud_is_visible(cfg, marrow.HUD_BAR_FLAG_CHAT_OPEN)
+    cfg.hud_show_over_chat = true
+    assert hud_is_visible(cfg, marrow.HUD_BAR_FLAG_CHAT_OPEN)
+}
+
+test "accessories_codec_and_nozzle_geometry" {
+    let h: CachedHashes = cached_hashes_new()
+    let spec: Vec<u8> = acc_encode_register_jetpack_spec(h.item_jetpack, true, h.sound_equip_generic)
+    assert spec.len() == 33u64
+    assert spec[0u64] == 1u8
+    // bits: allow_equip(1) | allow_unequip(2) | can_equip_from_use(4) | hide_default_render(16) = 23
+    assert spec[12u64] == 23u8
+    let spec_off: Vec<u8> = acc_encode_register_jetpack_spec(h.item_jetpack, false, h.sound_equip_generic)
+    assert spec_off[12u64] == 18u8
+
+    // Nozzle positions at yaw=0 (facing +Z) are behind the player (-Z).
+    let (l, r): (marrow.Vec3d, marrow.Vec3d) = compute_nozzle_positions(
+        marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 },
+        marrow.Vec3d { x: 0.0f64, y: 0.0f64, z: 0.0f64 },
+        0.0f32, false, 0.14f64,
+    )
+    assert approx(l.x, -0.18f64, 0.0001f64) && approx(r.x, 0.18f64, 0.0001f64)
+    assert approx(l.y, 64.6f64, 0.0001f64) && approx(l.z, -0.30f64, 0.0001f64)
+    // Yaw=90 (facing -X) -> behind player is +X.
+    let (l90, _r90): (marrow.Vec3d, marrow.Vec3d) = compute_nozzle_positions(
+        marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 },
+        marrow.Vec3d { x: 0.0f64, y: 0.0f64, z: 0.0f64 },
+        90.0f32, false, 0.14f64,
+    )
+    assert approx(l90.x, 0.30f64, 0.0001f64)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn hot_path_zero_alloc_probe(st: JetpackStats, h: CachedHashes) -> bool {
+    let o: FlightTickOutput = step_jetpack_flight(FlightTickInput {
+        stats: st, energy: 5000i32, engine_on: true, hover_on: false, throttle_pct: 80u8,
+        inputs: IN_UP | IN_FORWARD | IN_LEFT | IN_SPRINT,
+        vx: 0.1f64, vy: 0.05f64, vz: 0.1f64, yaw_deg: 37.5f32,
+        on_ground: false, in_water: false, crouching: false, sprinting: true,
+        fall_flying: false, player_creative: false, player_spectator: false,
+    })
+    let bs: u8 = energy_bar_state(o.new_energy, st.capacity, false)
+    let bw: u8 = energy_bar_width(o.new_energy, st.capacity)
+    let rgb: u32 = energy_bar_rgb(o.new_energy, st.capacity)
+    let att: marrow.EntityAttachment = make_jetpack_attachment(h.item_jetpack, 1u32)
+    let msg: Option<C2sMsg> = decode_c2s([1u8, 6u8, IN_UP])
+    o.active && bs <= 5u8 && bw <= 13u8 && rgb != 0u32 && att.bone == marrow.ATTACH_BONE_BODY && msg.is_some()
+}
+
+test "hot_paths_zero_heap_allocs" {
+    let r: JetpackRegistry = registry_default()
+    let iron: JetpackDef = registry_get(r, prim.id_hash_full("ironjetpacks:iron"))
+    let st: JetpackStats = jetpack_stats_of(iron)
+    let h: CachedHashes = cached_hashes_new()
+    assert hot_path_zero_alloc_probe(st, h)
+}

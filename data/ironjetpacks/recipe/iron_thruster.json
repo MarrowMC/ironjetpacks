@@ -1,0 +1,32 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:iron_thruster",
+  "category": "misc",
+  "group": "ironjetpacks:thrusters",
+  "show_notification": false,
+  "pattern": [
+    "MCM",
+    "CEC",
+    "MFM"
+  ],
+  "key": {
+    "M": "#c:ingots/iron",
+    "C": "ironjetpacks:advanced_coil",
+    "E": "ironjetpacks:cell",
+    "F": "minecraft:furnace"
+  },
+  "result": {
+    "id": "ironjetpacks:thruster",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          14211288
+        ]
+      },
+      "minecraft:item_name": "Iron Thruster",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:iron"
+      }
+    }
+  }
+}

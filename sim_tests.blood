@@ -1,0 +1,259 @@
+namespace ironjetpacks
+
+// `marrow.SimHost` integration tests: lifecycle, config persistence, C2S toggles
+// & spoof rejection, server-authoritative flight + energy drain + empty-fuel stop,
+// dynamic crafting + upgrade recipe preserving energy/custom_name/toggles/throttle,
+// commands + perm_level, client particles (pause & MINIMAL gating), HUD phase,
+// and native config screen rendering.
+
+priv fn sim_setup(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, pid: u32, mode: u8) {
+    let _eid = marrow.sim_add_player(sim, pid, 0i32, marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 })
+    marrow.sim_set_player_name(sim, pid, "Alex")
+    let vit: marrow.PlayerVitals = marrow.player_vitals_empty()
+    vit.health = 20.0f32
+    vit.max_health = 20.0f32
+    vit.game_mode = mode
+    vit.flags = marrow.PLAYER_FLAG_ON_GROUND
+    marrow.sim_set_player_vitals(sim, pid, .Some(vit))
+
+    let h_rs: u64 = prim.id_hash_full("minecraft:redstone")
+    let h_pl: u64 = prim.id_hash_full("minecraft:oak_planks")
+    let h_st: u64 = prim.id_hash_full("minecraft:stone")
+    let h_ir: u64 = prim.id_hash_full("minecraft:iron_ingot")
+    let h_br: u64 = prim.id_hash_full("testmod:bronze_ingot")
+    marrow.sim_add_tag(sim, prim.id_hash_full("c:dusts/redstone"), resource.key_from_bits(h_rs))
+    marrow.sim_add_tag(sim, prim.id_hash_full("minecraft:planks"), resource.key_from_bits(h_pl))
+    marrow.sim_add_tag(sim, prim.id_hash_full("c:stones"), resource.key_from_bits(h_st))
+    marrow.sim_add_tag(sim, prim.id_hash_full("c:ingots/iron"), resource.key_from_bits(h_ir))
+    marrow.sim_add_tag(sim, prim.id_hash_full("c:ingots/bronze"), resource.key_from_bits(h_br))
+}
+
+test "simhost_flight_toggles_drain_and_spoofed_c2s" {
+    let sim = marrow.sim_new()
+    sim_setup(sim, 1u32, marrow.GAME_MODE_SURVIVAL)
+    marrow.sim_set_player_perm_level(sim, 1u32, 0u8)
+    let h: CachedHashes = cached_hashes_new()
+    let reg: JetpackRegistry = registry_default()
+    let iron: JetpackDef = registry_get(reg, prim.id_hash_full("ironjetpacks:iron"))
+
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+
+        // Config save/load roundtrip.
+        let c: Config = config_default()
+        c.hud_position = 4u8
+        c.hud_offset_x = -12i32
+        c.enchantable_jetpacks = true
+        config_save_client(c)
+        config_save_common(c)
+        let lc: Config = config_load_all()
+        assert lc.hud_position == 4u8 && lc.hud_offset_x == -12i32 && lc.enchantable_jetpacks
+        config_save_client(config_default())
+        config_save_common(config_default())
+        on_config_reload()
+
+        // Equip an iron jetpack with 300 FE (usage = 120 FE/t -> 180, 60, 0).
+        let js: JetpackState = jetpack_state_default()
+        js.id_hash = iron.id_hash
+        js.energy = 300i32
+        let mid0: u32 = write_jetpack_meta(0u32, iron, js, false, true, false) ?? META_ID_INVALID
+        assert mid0 != META_ID_INVALID && mid0 != 0u32
+        assert marrow.WorldWrite.set_player_slot(1u32, SLOT_CHESTPLATE, make_stack_handle(h.item_jetpack, 1u32, mid0))
+
+        // Spoofed C2S: sender 0, garbage, and non-op SetCommonConfig are all ignored.
+        marrow.sim_push_packet(sim, h.chan_c2s, 0u32, encode_c2s(.ToggleEngine).view_of())
+        marrow.sim_push_packet(sim, h.chan_c2s, 1u32, [0xDEu8, 0xADu8, 0xBEu8])
+        marrow.sim_push_packet(sim, h.chan_c2s, 1u32, encode_c2s(.SetCommonConfig { bits: 0x3Fu8 }).view_of())
+        on_net_c2s()
+        let after_spoof: JetpackState = read_jetpack_state(stack_meta_id(marrow.WorldRead.player_slot_get(1u32, SLOT_CHESTPLATE)), h)
+        assert !after_spoof.engine
+        assert !config_load_all().enchantable_jetpacks
+
+        // Valid C2S: toggle engine ON, decrement throttle to 90%, hold UP.
+        marrow.sim_push_packet(sim, h.chan_c2s, 1u32, encode_c2s(.ToggleEngine).view_of())
+        marrow.sim_push_packet(sim, h.chan_c2s, 1u32, encode_c2s(.DecrementThrottle).view_of())
+        marrow.sim_push_packet(sim, h.chan_c2s, 1u32, encode_c2s(.UpdateInput { bits: IN_UP }).view_of())
+        on_net_c2s()
+
+        // Tick 1: 300 -> 180 FE.
+        on_server_tick()
+        let s1: JetpackState = read_jetpack_state(stack_meta_id(marrow.WorldRead.player_slot_get(1u32, SLOT_CHESTPLATE)), h)
+        assert s1.engine && s1.throttle_pct == 90u8 && s1.energy == 180i32
+
+        // Tick 2: 180 -> 60 FE.
+        on_server_tick()
+        let s2: JetpackState = read_jetpack_state(stack_meta_id(marrow.WorldRead.player_slot_get(1u32, SLOT_CHESTPLATE)), h)
+        assert s2.energy == 60i32
+
+        // Tick 3: 60 -> 0 FE (clamped, never negative).
+        on_server_tick()
+        let s3: JetpackState = read_jetpack_state(stack_meta_id(marrow.WorldRead.player_slot_get(1u32, SLOT_CHESTPLATE)), h)
+        assert s3.energy == 0i32
+
+        // Non-op `/ironjetpacks give` is rejected.
+        let ev: marrow.EventContext = marrow.event_context_empty()
+        ev.player_id = 1u32
+        marrow.sim_set_event_context(sim, ev)
+        marrow.sim_set_command_text(sim, "/ironjetpacks give diamond jetpack 5000")
+        on_command_exec()
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(1u32, 0u16))
+
+        // Join/leave lifecycle and shutdown.
+        on_player_join()
+        on_player_leave()
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}
+
+test "simhost_crafting_and_upgrade_preserves_components" {
+    let sim = marrow.sim_new()
+    sim_setup(sim, 1u32, marrow.GAME_MODE_SURVIVAL)
+    let h: CachedHashes = cached_hashes_new()
+    let reg: JetpackRegistry = registry_default()
+    let cfg: Config = config_default()
+    let wood: JetpackDef = registry_get(reg, prim.id_hash_full("ironjetpacks:wood"))
+    let stone: JetpackDef = registry_get(reg, prim.id_hash_full("ironjetpacks:stone"))
+    let bronze: JetpackDef = registry_get(reg, prim.id_hash_full("ironjetpacks:bronze"))
+    let empty: marrow.StackHandle = marrow.stack_handle_empty()
+    let rs: marrow.StackHandle = make_stack_handle(prim.id_hash_full("minecraft:redstone"), 1u32, 0u32)
+    let pl: marrow.StackHandle = make_stack_handle(prim.id_hash_full("minecraft:oak_planks"), 1u32, 0u32)
+    let st_i: marrow.StackHandle = make_stack_handle(prim.id_hash_full("minecraft:stone"), 1u32, 0u32)
+    let br_i: marrow.StackHandle = make_stack_handle(prim.id_hash_full("testmod:bronze_ingot"), 1u32, 0u32)
+    let bc: marrow.StackHandle = make_stack_handle(h.item_basic_coil, 1u32, 0u32)
+    let ac: marrow.StackHandle = make_stack_handle(h.item_advanced_coil, 1u32, 0u32)
+
+    provide { marrow.SimHost(sim) } {
+        // Wood cell recipe.
+        let cell_grid: [marrow.StackHandle; 9] = [empty, rs, empty, pl, bc, pl, empty, rs, empty]
+        assert match_craft_recipe(reg, cfg, h, prim.id_hash_full("ironjetpacks:wood_cell"), 3u8, 3u8, cell_grid).is_some()
+
+        // Modded-metal bronze cell via `ironjetpacks:dynamic_jetpack` (tier 2 -> advanced coil).
+        let br_grid: [marrow.StackHandle; 9] = [empty, rs, empty, br_i, ac, br_i, empty, rs, empty]
+        let m_br_opt: Option<CraftMatch> = match_craft_recipe(reg, cfg, h, h.recipe_dynamic, 3u8, 3u8, br_grid)
+        assert m_br_opt.is_some()
+        if m_br_opt is .Some(m_br) {
+            assert reg.items[m_br.jetpack_idx].id_hash == bronze.id_hash && m_br.kind == .Cell
+        }
+
+        // Disabled `recipe_cells` blocks crafting.
+        let cfg_off: Config = cfg
+        cfg_off.recipe_cells = false
+        assert match_craft_recipe(reg, cfg_off, h, prim.id_hash_full("ironjetpacks:wood_cell"), 3u8, 3u8, cell_grid).is_none()
+
+        // Upgrade Wood Jetpack (12,345 FE, engine ON, hover ON, hud OFF, throttle 70%, custom_name "Sky") -> Stone.
+        let name_p: component.ComponentPatch = component.ComponentPatch.new()
+        name_p.set_key(component.KEY_CUSTOM_NAME, std.bytes.of_str("Sky").view_of())
+        let named_mid: u32 = marrow.WorldWrite.component_merge(0u32, component.encode_patch(name_p).view_of())
+        let w_st: JetpackState = JetpackState {
+            id_hash: wood.id_hash, energy: 12_345i32, engine: true, hover: true, hud: false,
+            throttle_pct: 70u8, has_mcp1_id: true, enchanted: false,
+        }
+        let w_mid: u32 = write_jetpack_meta(named_mid, wood, w_st, false, true, false) ?? META_ID_INVALID
+        let sc_mid: u32 = write_component_meta(stone, .Capacitor) ?? META_ID_INVALID
+        let st_mid: u32 = write_component_meta(stone, .Thruster) ?? META_ID_INVALID
+        let wc_mid: u32 = write_component_meta(wood, .Capacitor) ?? META_ID_INVALID
+        assert w_mid != META_ID_INVALID && sc_mid != META_ID_INVALID && st_mid != META_ID_INVALID && wc_mid != META_ID_INVALID
+
+        let s_cap: marrow.StackHandle = make_stack_handle(h.item_capacitor, 1u32, sc_mid)
+        let w_cap: marrow.StackHandle = make_stack_handle(h.item_capacitor, 1u32, wc_mid)
+        let s_thr: marrow.StackHandle = make_stack_handle(h.item_thruster, 1u32, st_mid)
+        let w_jp: marrow.StackHandle = make_stack_handle(h.item_jetpack, 1u32, w_mid)
+
+        // Wrong-tier capacitor (wood instead of stone) is rejected.
+        let bad_grid: [marrow.StackHandle; 9] = [st_i, w_cap, st_i, st_i, w_jp, st_i, s_thr, empty, s_thr]
+        assert match_craft_recipe(reg, cfg, h, prim.id_hash_full("ironjetpacks:stone_jetpack"), 3u8, 3u8, bad_grid).is_none()
+
+        // Valid upgrade matches and preserves energy, toggles, throttle, and custom_name.
+        let up_grid: [marrow.StackHandle; 9] = [st_i, s_cap, st_i, st_i, w_jp, st_i, s_thr, empty, s_thr]
+        let mu_opt: Option<CraftMatch> = match_craft_recipe(reg, cfg, h, prim.id_hash_full("ironjetpacks:stone_jetpack"), 3u8, 3u8, up_grid)
+        assert mu_opt.is_some()
+        if mu_opt is .Some(mu) {
+            assert mu.is_upgrade && mu.src_meta_id == w_mid
+            let prev: JetpackState = read_jetpack_state(mu.src_meta_id, h)
+            prev.id_hash = stone.id_hash
+            let out_mid: u32 = write_jetpack_meta(mu.src_meta_id, stone, prev, false, true, false) ?? META_ID_INVALID
+            assert out_mid != META_ID_INVALID
+            let after: JetpackState = read_jetpack_state(out_mid, h)
+            assert after.id_hash == stone.id_hash
+            assert after.energy == 12_345i32
+            assert after.engine && after.hover && !after.hud && after.throttle_pct == 70u8
+            let nb: [u8; 16] = [0u8; 16]
+            assert marrow.WorldRead.component_read(out_mid, prim.id_hash_full(component.KEY_CUSTOM_NAME), mut nb) == 3i64
+            assert std.bytes.eq(nb[0u64..3u64], "Sky")
+        }
+    }
+    marrow.sim_close(move sim)
+}
+
+test "simhost_client_particles_hud_and_config_screen" {
+    let sim = marrow.sim_new()
+    sim_setup(sim, 1u32, marrow.GAME_MODE_SURVIVAL)
+    // Airborne hovering player.
+    let vit: marrow.PlayerVitals = marrow.player_vitals_empty()
+    vit.health = 20.0f32
+    vit.max_health = 20.0f32
+    vit.game_mode = marrow.GAME_MODE_SURVIVAL
+    vit.flags = 0u32
+    marrow.sim_set_player_vitals(sim, 1u32, .Some(vit))
+
+    let h: CachedHashes = cached_hashes_new()
+    let reg: JetpackRegistry = registry_default()
+    let dia: JetpackDef = registry_get(reg, prim.id_hash_full("ironjetpacks:diamond"))
+
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+
+        let js: JetpackState = JetpackState {
+            id_hash: dia.id_hash, energy: 15_000_000i32, engine: true, hover: true, hud: true,
+            throttle_pct: 100u8, has_mcp1_id: true, enchanted: false,
+        }
+        let mid: u32 = write_jetpack_meta(0u32, dia, js, false, true, false) ?? META_ID_INVALID
+        assert mid != META_ID_INVALID
+        assert marrow.WorldWrite.set_player_slot(1u32, SLOT_CHESTPLATE, make_stack_handle(h.item_jetpack, 1u32, mid))
+
+        // Paused -> 0 particles.
+        marrow.sim_set_paused(sim, true)
+        on_client_tick()
+        assert marrow.sim_spawned_client_particles(sim).len() == 0u64
+
+        // Unpaused + MINIMAL -> 0 particles.
+        marrow.sim_set_paused(sim, false)
+        marrow.sim_set_client_opt_particles(sim, marrow.PARTICLE_STATUS_MINIMAL)
+        on_client_tick()
+        assert marrow.sim_spawned_client_particles(sim).len() == 0u64
+
+        // Unpaused + ALL -> 4 particles (flame + smoke x 2 nozzles).
+        marrow.sim_set_client_opt_particles(sim, marrow.PARTICLE_STATUS_ALL)
+        on_client_tick()
+        assert marrow.sim_spawned_client_particles(sim).len() == 4u64
+
+        // HUD phase renders cleanly without trapping (both left & right sides).
+        let pctx: marrow.HudPhaseContext = marrow.hud_phase_context_empty(marrow.HUD_PHASE_POST_HUD)
+        pctx.gui_width = 640i32
+        pctx.gui_height = 360i32
+        marrow.sim_set_hud_phase_context(sim, .Some(pctx))
+        on_hud_phase()
+
+        // Client command sets client config and opens config screen.
+        let ev: marrow.EventContext = marrow.event_context_empty()
+        ev.player_id = 1u32
+        marrow.sim_set_event_context(sim, ev)
+        marrow.sim_set_command_text(sim, "/ironjetpacks set hud.position 3")
+        on_client_command()
+        assert config_load_all().hud_position == 3u8
+        on_hud_phase()
+
+        marrow.sim_set_command_text(sim, "/ironjetpacks config")
+        on_client_command()
+        assert marrow.Ui.gui_screen_open() && marrow.Ui.gui_screen_id() == CONFIG_SCREEN_ID.to_u32()
+        on_hud_2d()
+
+        // World reload clears config screen state (no ghost screen).
+        on_world_load()
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}

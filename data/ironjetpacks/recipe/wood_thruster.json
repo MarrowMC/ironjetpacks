@@ -1,0 +1,32 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:wood_thruster",
+  "category": "misc",
+  "group": "ironjetpacks:thrusters",
+  "show_notification": false,
+  "pattern": [
+    "MCM",
+    "CEC",
+    "MFM"
+  ],
+  "key": {
+    "M": "#minecraft:planks",
+    "C": "ironjetpacks:basic_coil",
+    "E": "ironjetpacks:cell",
+    "F": "minecraft:furnace"
+  },
+  "result": {
+    "id": "ironjetpacks:thruster",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          8611388
+        ]
+      },
+      "minecraft:item_name": "Wood Thruster",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:wood"
+      }
+    }
+  }
+}

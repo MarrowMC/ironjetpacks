@@ -1,0 +1,30 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:wood_capacitor",
+  "category": "misc",
+  "group": "ironjetpacks:capacitors",
+  "show_notification": false,
+  "pattern": [
+    "MEM",
+    "MEM",
+    "MEM"
+  ],
+  "key": {
+    "M": "#minecraft:planks",
+    "E": "ironjetpacks:cell"
+  },
+  "result": {
+    "id": "ironjetpacks:capacitor",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          8611388
+        ]
+      },
+      "minecraft:item_name": "Wood Capacitor",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:wood"
+      }
+    }
+  }
+}

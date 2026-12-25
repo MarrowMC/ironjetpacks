@@ -1,0 +1,128 @@
+{
+  "model": {
+    "type": "minecraft:select",
+    "property": "minecraft:display_context",
+    "cases": [
+      {
+        "when": "head",
+        "model": {
+          "type": "minecraft:select",
+          "property": "minecraft:custom_model_data",
+          "index": 0,
+          "cases": [
+            {
+              "when": "0",
+              "model": {
+                "type": "minecraft:model",
+                "model": "ironjetpacks:item/jetpack_worn_0",
+                "tints": [
+                  {
+                    "type": "minecraft:custom_model_data",
+                    "index": 0,
+                    "default": 16777215
+                  }
+                ]
+              }
+            },
+            {
+              "when": "1",
+              "model": {
+                "type": "minecraft:model",
+                "model": "ironjetpacks:item/jetpack_worn_1",
+                "tints": [
+                  {
+                    "type": "minecraft:custom_model_data",
+                    "index": 0,
+                    "default": 16777215
+                  }
+                ]
+              }
+            },
+            {
+              "when": "2",
+              "model": {
+                "type": "minecraft:model",
+                "model": "ironjetpacks:item/jetpack_worn_2",
+                "tints": [
+                  {
+                    "type": "minecraft:custom_model_data",
+                    "index": 0,
+                    "default": 16777215
+                  }
+                ]
+              }
+            },
+            {
+              "when": "3",
+              "model": {
+                "type": "minecraft:model",
+                "model": "ironjetpacks:item/jetpack_worn_3",
+                "tints": [
+                  {
+                    "type": "minecraft:custom_model_data",
+                    "index": 0,
+                    "default": 16777215
+                  }
+                ]
+              }
+            },
+            {
+              "when": "4",
+              "model": {
+                "type": "minecraft:model",
+                "model": "ironjetpacks:item/jetpack_worn_4",
+                "tints": [
+                  {
+                    "type": "minecraft:custom_model_data",
+                    "index": 0,
+                    "default": 16777215
+                  }
+                ]
+              }
+            },
+            {
+              "when": "5",
+              "model": {
+                "type": "minecraft:model",
+                "model": "ironjetpacks:item/jetpack_worn_5",
+                "tints": [
+                  {
+                    "type": "minecraft:custom_model_data",
+                    "index": 0,
+                    "default": 16777215
+                  }
+                ]
+              }
+            }
+          ],
+          "fallback": {
+            "type": "minecraft:model",
+            "model": "ironjetpacks:item/jetpack_worn_0",
+            "tints": [
+              {
+                "type": "minecraft:custom_model_data",
+                "index": 0,
+                "default": 16777215
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "fallback": {
+      "type": "minecraft:model",
+      "model": "ironjetpacks:item/jetpack",
+      "tints": [
+        {
+          "type": "minecraft:constant",
+          "value": 16777215
+        },
+        {
+          "type": "minecraft:custom_model_data",
+          "index": 0,
+          "default": 16777215
+        }
+      ]
+    }
+  }
+}

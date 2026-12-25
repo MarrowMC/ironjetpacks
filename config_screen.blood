@@ -1,0 +1,282 @@
+namespace ironjetpacks
+
+// Native Minecraft-style in-game configuration screen (`/ironjetpacks config`
+// and Mod Menu `OPEN_CONFIG`) built on `kit_vanilla` classic 9-slice bevels,
+// fused top tabs (`Client` / `HUD` / `Common`), a single recessed list well,
+// square beveled toggles, and integer-pixel steppers.
+
+priv const CFG_W: f32 = 304.0f32
+priv const CFG_H: f32 = 204.0f32
+priv const CFG_TAB_H: f32 = 20.0f32
+priv const CFG_PAD: f32 = 10.0f32
+priv const CFG_ROW_H: f32 = 22.0f32
+priv const CFG_BACKDROP: u32 = 0x0000_0099u32
+priv const CFG_WELL_BG: u32 = 0xB4B4_B4FFu32
+priv const CFG_ROW_ALT: u32 = 0x0000_000Eu32
+priv const CFG_INK: u32 = 0x2020_20FFu32
+priv const CFG_INK_DIM: u32 = 0x3636_36FFu32
+
+/// Action returned by `render_config_screen`.
+@derive(Copy, Eq)
+pub enum ConfigScreenAction {
+    /// Keep screen open.
+    None
+    /// Save draft and close.
+    SaveAndClose
+    /// Discard draft and close.
+    Cancel
+}
+
+/// Session-only client state for the config screen (never persisted).
+@derive(Copy, Eq)
+pub struct ConfigScreenState {
+    /// Whether the config screen is logically open.
+    pub open: bool
+    /// Whether the host has confirmed `CONFIG_SCREEN_ID` open.
+    pub host_seen_open: bool
+    /// Grace ticks awaiting host open acknowledgement.
+    pub open_grace_ticks: u8
+    /// Active tab (`0` = Client, `1` = HUD, `2` = Common).
+    pub tab: u32
+    /// Editable draft configuration.
+    pub draft: Config
+}
+
+/// Creates a closed `ConfigScreenState`.
+@budget(max_heap_allocs: 0)
+pub fn config_screen_new(cfg: Config) -> ConfigScreenState {
+    ConfigScreenState {
+        open: false
+        host_seen_open: false
+        open_grace_ticks: 0u8
+        tab: 0u32
+        draft: cfg
+    }
+}
+
+/// Opens `cs` with a fresh copy of `cfg`.
+@budget(max_heap_allocs: 0)
+pub fn config_screen_begin(mut cs: ConfigScreenState, cfg: Config) {
+    cs.open = true
+    cs.host_seen_open = false
+    cs.open_grace_ticks = 12u8
+    cs.tab = 0u32
+    cs.draft = cfg
+}
+
+/// Resets `cs` to closed without saving.
+@budget(max_heap_allocs: 0)
+pub fn config_screen_reset(mut cs: ConfigScreenState) {
+    cs.open = false
+    cs.host_seen_open = false
+    cs.open_grace_ticks = 0u8
+}
+
+/// Draws a flat, zero-radius solid rectangle in logical GUI pixels.
+pub fn ui_fill_rect(r: marrow.Rect, rgba: u32) needs { marrow.Ui } {
+    if !(r.w > 0.0f32) || !(r.h > 0.0f32) || (rgba & 0xFFu32) == 0u32 {
+        return
+    }
+    marrow.Ui.surface(r, marrow.SurfaceStyle {
+        mode: marrow.SURF_SOLID_RECT
+        rgba0: rgba
+        rgba1: rgba
+        radius_px: 0u8
+        border_half_px: 0u8
+        uv: (0u16, 0u16, 0u16, 0u16)
+        aux: (0u8, 0u8, 0u8, 0u8)
+        flags: 0u8
+    })
+}
+
+priv fn draw_stripes(well: marrow.Rect, y0: f32, rows: u32) needs { marrow.Ui } {
+    let i: u32 = 0u32
+    while i < rows {
+        if (i % 2u32) == 1u32 {
+            ui_fill_rect(marrow.rect(well.x, y0 + i.to_f32() * CFG_ROW_H, well.w, CFG_ROW_H), CFG_ROW_ALT)
+        }
+        i += 1u32
+    }
+}
+
+priv fn draw_int_stepper(
+    th: kit_vanilla.VanillaTheme,
+    id_lbl: str,
+    id_dec: str,
+    id_val: str,
+    id_inc: str,
+    label: str,
+    val: i32,
+    step: i32,
+    rx: f32,
+    ry: f32,
+    rw: f32,
+) -> i32 needs { marrow.Ui } {
+    marrow.Ui.glyph_run(id_lbl, label, rx + 2.0f32, ry + 7.0f32, 0u8, 1.0f32, CFG_INK, 0u8)
+    let btn_w: f32 = 18.0f32
+    let btn_h: f32 = 16.0f32
+    let val_w: f32 = 48.0f32
+    let by: f32 = ry + 3.0f32
+    let inc_x: f32 = rx + rw - btn_w
+    let val_x: f32 = inc_x - val_w - 2.0f32
+    let dec_x: f32 = val_x - btn_w - 2.0f32
+    let out: i32 = val
+    if kit_vanilla.mc_button_sdk(th, id_dec, "-", true, marrow.rect(dec_x, by, btn_w, btn_h)) {
+        out = clamp_to_i32(out.to_i64() - step.to_i64())
+    }
+    let vs: str = "$out"
+    let vw: f32 = marrow.Ui.measure_text(vs, 0u8, 1.0f32, 0u8)
+    let vx: f32 = std.f32.floor(val_x + (val_w - vw) * 0.5f32)
+    marrow.Ui.glyph_run(id_val, vs, vx, ry + 7.0f32, 0u8, 1.0f32, CFG_INK, 0u8)
+    if kit_vanilla.mc_button_sdk(th, id_inc, "+", true, marrow.rect(inc_x, by, btn_w, btn_h)) {
+        out = clamp_to_i32(out.to_i64() + step.to_i64())
+    }
+    out
+}
+
+/// Renders one frame of the native Iron Jetpacks config screen.
+pub fn render_config_screen(mut cs: ConfigScreenState) -> ConfigScreenAction needs { marrow.Ui, marrow.Assets } {
+    let (vp_w, vp_h): (f32, f32) = marrow.Ui.viewport()
+    if !(vp_w > 0.0f32) || !(vp_h > 0.0f32) {
+        return .None
+    }
+    let th: kit_vanilla.VanillaTheme = kit_vanilla.VanillaTheme.light()
+    ui_fill_rect(marrow.rect(0.0f32, 0.0f32, vp_w, vp_h), CFG_BACKDROP)
+    marrow.Ui.capture_mouse()
+
+    let pw: f32 = if vp_w - 12.0f32 < CFG_W { std.f32.floor(vp_w - 12.0f32) } else { CFG_W }
+    let ph: f32 = if vp_h - 32.0f32 < CFG_H { std.f32.floor(vp_h - 32.0f32) } else { CFG_H }
+    let px: f32 = std.f32.floor((vp_w - pw) * 0.5f32)
+    let py: f32 = std.f32.floor((vp_h - ph + CFG_TAB_H) * 0.5f32)
+    let panel_r: marrow.Rect = marrow.rect(px, py, pw, ph)
+    let tabs_r: marrow.Rect = marrow.rect(px + 6.0f32, py - CFG_TAB_H + 3.0f32, 210.0f32, CFG_TAB_H)
+
+    marrow.Ui.r#region("ij.cfg.panel", panel_r, true)
+    marrow.Ui.r#region("ij.cfg.tabs", tabs_r, true)
+
+    let title: str = i18n_get("ui.ironjetpacks.config.title", "Iron Jetpacks Config")
+    kit_vanilla.container_panel_sdk(th, "ij.cfg.bg", title, panel_r)
+
+    let t_cli: str = i18n_get("ui.ironjetpacks.config.tab.client", "Client")
+    let t_hud: str = i18n_get("ui.ironjetpacks.config.tab.hud", "HUD")
+    let t_com: str = i18n_get("ui.ironjetpacks.config.tab.common", "Common")
+    let tab_labels: [str; 3] = [t_cli, t_hud, t_com]
+    cs.tab = kit_vanilla.mc_tabs_sdk(th, "ij.cfg.tab", tab_labels, cs.tab, tabs_r)
+
+    let well_outer: marrow.Rect = marrow.rect(px + CFG_PAD, py + 22.0f32, pw - CFG_PAD * 2.0f32, ph - 56.0f32)
+    let well: marrow.Rect = kit_vanilla.mc_list_well_sdk(th, "ij.cfg.well", well_outer)
+    ui_fill_rect(well, CFG_WELL_BG)
+
+    marrow.Ui.push_clip(well)
+    let y0: f32 = std.f32.floor(well.y + 4.0f32)
+    let rx: f32 = well.x + 6.0f32
+    let rw: f32 = well.w - 12.0f32
+
+    if cs.tab == 0u32 {
+        draw_stripes(well, y0, 3u32)
+        cs.draft.jetpack_sounds = kit_vanilla.mc_toggle_sdk(
+            th, "ij.cfg.sounds", "Jetpack Sounds", cs.draft.jetpack_sounds,
+            marrow.rect(rx, y0 + 0.0f32 * CFG_ROW_H, rw, CFG_ROW_H),
+        )
+        cs.draft.jetpack_particles = kit_vanilla.mc_toggle_sdk(
+            th, "ij.cfg.particles", "Jetpack Particles", cs.draft.jetpack_particles,
+            marrow.rect(rx, y0 + 1.0f32 * CFG_ROW_H, rw, CFG_ROW_H),
+        )
+        cs.draft.advanced_tooltips = kit_vanilla.mc_toggle_sdk(
+            th, "ij.cfg.tooltips", "Advanced Stat Tooltips", cs.draft.advanced_tooltips,
+            marrow.rect(rx, y0 + 2.0f32 * CFG_ROW_H, rw, CFG_ROW_H),
+        )
+        marrow.Ui.glyph_run(
+            "ij.cfg.note",
+            "Keybinds: Options > Controls > Key Binds",
+            rx + 2.0f32, y0 + 4.0f32 * CFG_ROW_H + 4.0f32, 0u8, 1.0f32, CFG_INK_DIM, 0u8,
+        )
+    } else if cs.tab == 1u32 {
+        draw_stripes(well, y0, 6u32)
+        cs.draft.hud_enable = kit_vanilla.mc_toggle_sdk(
+            th, "ij.cfg.hud_en", "Enable HUD", cs.draft.hud_enable,
+            marrow.rect(rx, y0 + 0.0f32 * CFG_ROW_H, rw, CFG_ROW_H),
+        )
+        // Position preset cycler (0..5)
+        let py_row: f32 = y0 + 1.0f32 * CFG_ROW_H
+        marrow.Ui.glyph_run("ij.cfg.pos_lbl", "HUD Position", rx + 2.0f32, py_row + 7.0f32, 0u8, 1.0f32, CFG_INK, 0u8)
+        let pos_lbl: str = hud_position_label(cs.draft.hud_position)
+        let pos_w: f32 = 88.0f32
+        if kit_vanilla.mc_button_sdk(th, "ij.cfg.pos_btn", pos_lbl, true, marrow.rect(rx + rw - pos_w, py_row + 3.0f32, pos_w, 16.0f32)) {
+            cs.draft.hud_position = (cs.draft.hud_position + 1u8) % 6u8
+        }
+        cs.draft.hud_offset_x = draw_int_stepper(
+            th, "ij.cfg.ox_l", "ij.cfg.ox_d", "ij.cfg.ox_v", "ij.cfg.ox_i",
+            "Offset X", cs.draft.hud_offset_x, 4i32, rx, y0 + 2.0f32 * CFG_ROW_H, rw,
+        )
+        cs.draft.hud_offset_y = draw_int_stepper(
+            th, "ij.cfg.oy_l", "ij.cfg.oy_d", "ij.cfg.oy_v", "ij.cfg.oy_i",
+            "Offset Y", cs.draft.hud_offset_y, 4i32, rx, y0 + 3.0f32 * CFG_ROW_H, rw,
+        )
+        // Animation speed stepper (0.00..1.00, step 0.05)
+        let ay: f32 = y0 + 4.0f32 * CFG_ROW_H
+        marrow.Ui.glyph_run("ij.cfg.as_l", "Animation Speed", rx + 2.0f32, ay + 7.0f32, 0u8, 1.0f32, CFG_INK, 0u8)
+        let btn_w: f32 = 18.0f32
+        let val_w: f32 = 48.0f32
+        let inc_x: f32 = rx + rw - btn_w
+        let val_x: f32 = inc_x - val_w - 2.0f32
+        let dec_x: f32 = val_x - btn_w - 2.0f32
+        if kit_vanilla.mc_button_sdk(th, "ij.cfg.as_d", "-", true, marrow.rect(dec_x, ay + 3.0f32, btn_w, 16.0f32)) {
+            cs.draft.hud_animation_speed = clamp_anim_speed(cs.draft.hud_animation_speed - 0.05f64)
+        }
+        let as_s: str = format_anim_speed(cs.draft.hud_animation_speed)
+        let as_w: f32 = marrow.Ui.measure_text(as_s, 0u8, 1.0f32, 0u8)
+        marrow.Ui.glyph_run("ij.cfg.as_v", as_s, std.f32.floor(val_x + (val_w - as_w) * 0.5f32), ay + 7.0f32, 0u8, 1.0f32, CFG_INK, 0u8)
+        if kit_vanilla.mc_button_sdk(th, "ij.cfg.as_i", "+", true, marrow.rect(inc_x, ay + 3.0f32, btn_w, 16.0f32)) {
+            cs.draft.hud_animation_speed = clamp_anim_speed(cs.draft.hud_animation_speed + 0.05f64)
+        }
+        cs.draft.hud_show_over_chat = kit_vanilla.mc_toggle_sdk(
+            th, "ij.cfg.hud_chat", "Show Over Chat", cs.draft.hud_show_over_chat,
+            marrow.rect(rx, y0 + 5.0f32 * CFG_ROW_H, rw, CFG_ROW_H),
+        )
+    } else {
+        draw_stripes(well, y0, 6u32)
+        cs.draft.enchantable_jetpacks = kit_vanilla.mc_toggle_sdk(
+            th, "ij.cfg.ench", "Enchantable Jetpacks", cs.draft.enchantable_jetpacks,
+            marrow.rect(rx, y0 + 0.0f32 * CFG_ROW_H, rw, CFG_ROW_H),
+        )
+        cs.draft.curios_integration = kit_vanilla.mc_toggle_sdk(
+            th, "ij.cfg.acc", "Accessories Back Slot", cs.draft.curios_integration,
+            marrow.rect(rx, y0 + 1.0f32 * CFG_ROW_H, rw, CFG_ROW_H),
+        )
+        cs.draft.recipe_cells = kit_vanilla.mc_toggle_sdk(
+            th, "ij.cfg.rc", "Energy Cell Recipes", cs.draft.recipe_cells,
+            marrow.rect(rx, y0 + 2.0f32 * CFG_ROW_H, rw, CFG_ROW_H),
+        )
+        cs.draft.recipe_thrusters = kit_vanilla.mc_toggle_sdk(
+            th, "ij.cfg.rt", "Thruster Recipes", cs.draft.recipe_thrusters,
+            marrow.rect(rx, y0 + 3.0f32 * CFG_ROW_H, rw, CFG_ROW_H),
+        )
+        cs.draft.recipe_capacitors = kit_vanilla.mc_toggle_sdk(
+            th, "ij.cfg.rk", "Capacitor Recipes", cs.draft.recipe_capacitors,
+            marrow.rect(rx, y0 + 4.0f32 * CFG_ROW_H, rw, CFG_ROW_H),
+        )
+        cs.draft.recipe_jetpacks = kit_vanilla.mc_toggle_sdk(
+            th, "ij.cfg.rj", "Jetpack Recipes", cs.draft.recipe_jetpacks,
+            marrow.rect(rx, y0 + 5.0f32 * CFG_ROW_H, rw, CFG_ROW_H),
+        )
+    }
+    marrow.Ui.pop_clip()
+
+    let fy: f32 = py + ph - 28.0f32
+    let bw: f32 = std.f32.floor((pw - CFG_PAD * 2.0f32 - 12.0f32) / 3.0f32)
+    let lbl_reset: str = i18n_get("ui.ironjetpacks.config.reset", "Reset")
+    let lbl_cancel: str = i18n_get("ui.ironjetpacks.config.cancel", "Cancel")
+    let lbl_done: str = i18n_get("ui.ironjetpacks.config.done", "Done")
+
+    if kit_vanilla.mc_button_sdk(th, "ij.cfg.reset", lbl_reset, true, marrow.rect(px + CFG_PAD, fy, bw, 20.0f32)) {
+        cs.draft = config_default()
+    }
+    if kit_vanilla.mc_button_sdk(th, "ij.cfg.cancel", lbl_cancel, true, marrow.rect(px + CFG_PAD + bw + 6.0f32, fy, bw, 20.0f32)) {
+        return .Cancel
+    }
+    if kit_vanilla.mc_button_sdk(th, "ij.cfg.done", lbl_done, true, marrow.rect(px + CFG_PAD + (bw + 6.0f32) * 2.0f32, fy, bw, 20.0f32)) {
+        return .SaveAndClose
+    }
+    .None
+}

@@ -1,0 +1,206 @@
+namespace ironjetpacks
+
+// Pure parser for `/ironjetpacks` (Marrow port helper commands for config UI,
+// inspection, reload, and operator-only `give` / `charge`). Upstream Iron
+// Jetpacks registers zero commands.
+
+/// Parsed `/ironjetpacks` command action.
+pub enum ParsedCommand {
+    /// Not an `/ironjetpacks` command.
+    Ignore
+    /// Show usage text.
+    Help
+    /// Open native config screen.
+    OpenConfig
+    /// List loaded jetpack tiers.
+    List
+    /// Print current config values.
+    Get
+    /// Set a client or common config key.
+    Set { pub key: str, pub value: str }
+    /// Operator-only: give a parameterized jetpack/component stack.
+    Give { pub name: str, pub kind: ParamItemKind, pub energy: i32, pub has_energy: bool }
+    /// Operator-only: set stored FE on the equipped (or held) jetpack (`-1` = full).
+    Charge { pub amount: i32 }
+    /// Operator-only: reload config and stacked jetpack JSON definitions.
+    Reload
+    /// Operator-only: reset config to defaults.
+    Reset
+    /// Malformed usage error message.
+    Error { pub message: str }
+}
+
+/// Splits `text` on ASCII whitespace after stripping an optional leading `/`.
+pub fn split_cmd_words(text: str) -> Vec<str> {
+    let s: str = text.trim()
+    let body: str = if s.starts_with("/") { s[1u64..s.len()].trim() } else { s }
+    let out: Vec<str> = Vec.new<str>()
+    let parts: Vec<str> = body.split(" ")
+    let i: u64 = 0u64
+    while i < parts.len() {
+        let p: str = parts[i].trim()
+        if !p.is_empty() {
+            out.push(p)
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Parses a `ParamItemKind` from `"jetpack"`, `"cell"`, `"thruster"`, or `"capacitor"`.
+@budget(max_heap_allocs: 0)
+pub fn parse_param_kind(s: str) -> Option<ParamItemKind> {
+    if s == "jetpack" {
+        .Some(.Jetpack)
+    } else if s == "cell" {
+        .Some(.Cell)
+    } else if s == "thruster" {
+        .Some(.Thruster)
+    } else if s == "capacitor" {
+        .Some(.Capacitor)
+    } else {
+        .None
+    }
+}
+
+/// Parses a raw command line into a `ParsedCommand`.
+pub fn parse_ij_command(text: str) -> ParsedCommand {
+    let ws: Vec<str> = split_cmd_words(text)
+    if ws.is_empty() || ws[0u64] != MOD_ID {
+        return .Ignore
+    }
+    if ws.len() == 1u64 {
+        return .Help
+    }
+    let sub: str = ws[1u64].clone()
+    if sub == "help" {
+        return .Help
+    }
+    if sub == "config" {
+        return .OpenConfig
+    }
+    if sub == "list" {
+        return .List
+    }
+    if sub == "get" {
+        return .Get
+    }
+    if sub == "reload" {
+        return .Reload
+    }
+    if sub == "reset" {
+        return .Reset
+    }
+    if sub == "set" {
+        if ws.len() != 4u64 {
+            return .Error { message: "[Iron Jetpacks] Usage: /ironjetpacks set <key> <value>" }
+        }
+        return .Set { key: ws[2u64].clone(), value: ws[3u64].clone() }
+    }
+    if sub == "give" {
+        if ws.len() < 3u64 || ws.len() > 5u64 {
+            return .Error { message: "[Iron Jetpacks] Usage: /ironjetpacks give <name> [jetpack|cell|thruster|capacitor] [energy]" }
+        }
+        let kind: ParamItemKind = if ws.len() >= 4u64 {
+            let .Some(k) = parse_param_kind(ws[3u64]) else {
+                return .Error { message: "[Iron Jetpacks] Unknown kind; expected jetpack, cell, thruster, or capacitor." }
+            }
+            k
+        } else {
+            .Jetpack
+        }
+        if ws.len() == 5u64 {
+            let evo: Option<i64> = try std.num.parse_i64(ws[4u64])
+            let .Some(ev) = evo else {
+                return .Error { message: "[Iron Jetpacks] Invalid energy integer." }
+            }
+            if ev < 0i64 || ev > 2147483647i64 {
+                return .Error { message: "[Iron Jetpacks] Energy must be in 0..2147483647." }
+            }
+            return .Give { name: ws[2u64].clone(), kind, energy: ev.to_i32(), has_energy: true }
+        }
+        return .Give { name: ws[2u64].clone(), kind, energy: 0i32, has_energy: false }
+    }
+    if sub == "charge" {
+        if ws.len() == 2u64 {
+            return .Charge { amount: -1i32 }
+        }
+        if ws.len() == 3u64 {
+            let evo: Option<i64> = try std.num.parse_i64(ws[2u64])
+            let .Some(ev) = evo else {
+                return .Error { message: "[Iron Jetpacks] Invalid energy integer." }
+            }
+            if ev < 0i64 || ev > 2147483647i64 {
+                return .Error { message: "[Iron Jetpacks] Energy must be in 0..2147483647." }
+            }
+            return .Charge { amount: ev.to_i32() }
+        }
+        return .Error { message: "[Iron Jetpacks] Usage: /ironjetpacks charge [amount]" }
+    }
+    .Error { message: "[Iron Jetpacks] Unknown subcommand '$sub'. Try /ironjetpacks help." }
+}
+
+/// Formats a compact summary of `cfg` for `/ironjetpacks get`.
+pub fn format_config_summary(cfg: Config) -> str {
+    let pos: u8 = cfg.hud_position
+    let ox: i32 = cfg.hud_offset_x
+    let oy: i32 = cfg.hud_offset_y
+    let asp: str = format_anim_speed(cfg.hud_animation_speed)
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256u64)
+    b.push_str("[Iron Jetpacks] sounds=")
+    b.push_str(bool_str(cfg.jetpack_sounds))
+    b.push_str(" particles=")
+    b.push_str(bool_str(cfg.jetpack_particles))
+    b.push_str(" tooltips=")
+    b.push_str(bool_str(cfg.advanced_tooltips))
+    b.push_str(" hud=")
+    b.push_str(bool_str(cfg.hud_enable))
+    b.push_str(" pos=")
+    b.push_u64(pos.to_u64())
+    b.push_str(" off=(")
+    b.push_i64(ox.to_i64())
+    b.push_byte(',')
+    b.push_i64(oy.to_i64())
+    b.push_str(") anim=")
+    b.push_str(asp)
+    b.push_str(" chat=")
+    b.push_str(bool_str(cfg.hud_show_over_chat))
+    b.push_str(" ench=")
+    b.push_str(bool_str(cfg.enchantable_jetpacks))
+    b.push_str(" acc=")
+    b.push_str(bool_str(cfg.curios_integration))
+    b.push_str(" recipes=")
+    b.push_str(bool_str(cfg.recipe_cells))
+    b.push_byte('/')
+    b.push_str(bool_str(cfg.recipe_thrusters))
+    b.push_byte('/')
+    b.push_str(bool_str(cfg.recipe_capacitors))
+    b.push_byte('/')
+    b.push_str(bool_str(cfg.recipe_jetpacks))
+    b.to_str() ?? "[Iron Jetpacks]"
+}
+
+/// Formats a compact summary of loaded jetpacks for `/ironjetpacks list`.
+pub fn format_registry_list(reg: JetpackRegistry) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256u64)
+    b.push_str("[Iron Jetpacks] Loaded ")
+    b.push_u64(reg.items.len())
+    b.push_str(": ")
+    let i: u64 = 0u64
+    while i < reg.items.len() {
+        if i > 0u64 {
+            b.push_str(", ")
+        }
+        b.push_str(reg.items[i].name)
+        b.push_byte('(')
+        if reg.items[i].creative {
+            b.push_byte('C')
+        } else {
+            b.push_byte('T')
+            b.push_i64(reg.items[i].tier.to_i64())
+        }
+        b.push_byte(')')
+        i += 1u64
+    }
+    b.to_str() ?? "[Iron Jetpacks]"
+}

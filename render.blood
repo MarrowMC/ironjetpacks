@@ -1,0 +1,243 @@
+namespace ironjetpacks
+
+// Client-side retained 3D bone-attached `JetpackModel` rendering (chestplate and
+// `accessories` `back` slot) and client-only thruster flame/smoke particles.
+//
+// `assets/ironjetpacks/items/jetpack.json` selects `models/item/jetpack_worn_0..5`
+// when rendered with `ItemDisplayContext.HEAD`, tinted via `minecraft:custom_model_data`
+// `colors[0]` and bucketed via `strings[0]` (`"0".."5"`). With `ATTACH_BONE_BODY` and
+// `T(0, 0.5, 0) * R_z(180)`, JSON `(x_m, y_m, z_m)` maps directly to `HumanoidModel.body`
+// `(8 - x_m, 16 - y_m, z_m - 8) / 16` with upright normals and automatic sneak/swim/
+// crawl/elytra/riding/paper-doll animation.
+
+/// Maximum tracked players in `WornRenderCache`.
+pub const MAX_WORN_PLAYERS: u64 = 256u64
+
+/// Cached visual signature of a player's currently submitted 3D jetpack attachment.
+@derive(Copy, Eq)
+pub struct WornJetpackKey {
+    /// Player entity ID.
+    pub player_id: u32
+    /// `true` when a visible jetpack is attached.
+    pub worn: bool
+    /// `xxh64` of `jetpack_id`.
+    pub id_hash: u64
+    /// 24-bit RGB tint.
+    pub color_rgb: u32
+    /// 3D energy-bar state (`0..=5`).
+    pub bar_state: u8
+    /// Whether the stack is enchanted (glint).
+    pub enchanted: bool
+    /// `meta_id` submitted to `Gpu.entity_attachments_set`.
+    pub meta_id: u32
+}
+
+/// Client-side dirty cache avoiding redundant `Gpu.entity_attachments_set` calls.
+pub struct WornRenderCache {
+    /// Active per-player snapshots.
+    pub entries: Vec<WornJetpackKey>
+}
+
+/// Creates an empty `WornRenderCache`.
+pub fn worn_render_cache_new() -> WornRenderCache {
+    WornRenderCache { entries: Vec.new<WornJetpackKey>() }
+}
+
+/// Builds the `ATTACH_BONE_BODY` `EntityAttachment` for a worn 3D `JetpackModel`.
+@budget(max_heap_allocs: 0)
+pub fn make_jetpack_attachment(item_hash: u64, meta_id: u32) -> marrow.EntityAttachment {
+    let a: marrow.EntityAttachment = marrow.entity_attachment_default()
+    a.bone = marrow.ATTACH_BONE_BODY
+    a.kind = marrow.ATTACH_KIND_ITEM
+    a.display_ctx = marrow.DISPLAY_CTX_HEAD
+    a.flags = 0u8
+    a.item_hash = item_hash
+    a.meta_id = if meta_id == META_ID_INVALID { 0u32 } else { meta_id }
+    a.tx = 0.0f32
+    a.ty = 0.5f32
+    a.tz = 0.0f32
+    a.rx = 0.0f32
+    a.ry = 0.0f32
+    a.rz = 180.0f32
+    a.sx = 1.0f32
+    a.sy = 1.0f32
+    a.sz = 1.0f32
+    a.tint_rgba = 0xFFFF_FFFFu32
+    a
+}
+
+/// Selects a visible `ironjetpacks:jetpack` `meta_id` from `accessories.api.v1`
+/// `GetEquipped(include_cosmetics = true)` entries, honoring `visible` and cosmetic overrides.
+@budget(max_heap_allocs: 0)
+pub fn select_visible_accessory_jetpack(h: CachedHashes, entries: [AccSlotEntry]) -> Option<u32> {
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let e: AccSlotEntry = entries[i]
+        if e.cosmetic && e.visible && e.count >= 1u32 && e.item_hash == h.item_jetpack {
+            return .Some(if e.meta_id == META_ID_INVALID { 0u32 } else { e.meta_id })
+        }
+        i += 1u64
+    }
+    let j: u64 = 0u64
+    while j < entries.len() {
+        let e: AccSlotEntry = entries[j]
+        if !e.cosmetic && e.visible && e.count >= 1u32 && e.item_hash == h.item_jetpack {
+            let overridden: bool = false
+            let k: u64 = 0u64
+            while k < entries.len() {
+                let c: AccSlotEntry = entries[k]
+                if c.cosmetic && c.slot_hash == e.slot_hash && c.index == e.index && c.item_hash != 0u64 && c.count >= 1u32 {
+                    overridden = true
+                    break
+                }
+                k += 1u64
+            }
+            if !overridden {
+                return .Some(if e.meta_id == META_ID_INVALID { 0u32 } else { e.meta_id })
+            }
+        }
+        j += 1u64
+    }
+    .None
+}
+
+@budget(max_heap_allocs: 0)
+priv fn same_visual(a: WornJetpackKey, b: WornJetpackKey) -> bool {
+    a.worn == b.worn
+        && a.id_hash == b.id_hash
+        && a.color_rgb == b.color_rgb
+        && a.bar_state == b.bar_state
+        && a.enchanted == b.enchanted
+        && (a.meta_id != 0u32) == (b.meta_id != 0u32)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn find_worn(entries: [WornJetpackKey], pid: u32) -> Option<WornJetpackKey> {
+    let i: u64 = 0u64
+    while i < entries.len() {
+        if entries[i].player_id == pid {
+            return .Some(entries[i])
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Synchronizes retained 3D worn-jetpack attachments for all visible players.
+pub fn sync_worn_jetpacks(
+    mut cache: WornRenderCache,
+    reg: JetpackRegistry,
+    cfg: Config,
+    h: CachedHashes,
+    force: bool,
+) needs { marrow.Core, marrow.Ui, marrow.WorldRead, marrow.Gpu } {
+    let pids: [u32; 256] = [0u32; 256]
+    let cnt: u32 = marrow.WorldRead.player_list(mut pids)
+    let n: u64 = if cnt.to_u64() < MAX_WORN_PLAYERS { cnt.to_u64() } else { MAX_WORN_PLAYERS }
+    let query_acc: bool = cfg.curios_integration && acc_is_available()
+
+    let next: Vec<WornJetpackKey> = Vec.with_capacity<WornJetpackKey>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let pid: u32 = pids[i]
+        if pid != 0u32 {
+            let eid: ai.EntityId = marrow.player_entity(pid)
+            let csh: marrow.StackHandle = marrow.WorldRead.entity_item(eid, marrow.ENTITY_ARMOR_CHEST)
+            if marrow.stack_handle_is_empty(csh) {
+                csh = marrow.WorldRead.player_slot_get(pid, SLOT_CHESTPLATE)
+            }
+            let chosen_meta: Option<u32> = .None
+            if !marrow.stack_handle_is_empty(csh) && csh.key.bits == h.item_jetpack {
+                let m: u32 = stack_meta_id(csh)
+                chosen_meta = .Some(if m == META_ID_INVALID { 0u32 } else { m })
+            } else if query_acc {
+                if marrow.WorldRead.player_uuid(pid) is .Some((uhi, ulo)) {
+                    if uhi != 0u64 || ulo != 0u64 {
+                        let eq: Vec<AccSlotEntry> = acc_get_equipped(uhi, ulo, true)
+                        chosen_meta = select_visible_accessory_jetpack(h, eq.view_of())
+                    }
+                }
+            }
+
+            let key: WornJetpackKey = match chosen_meta {
+                .None => WornJetpackKey {
+                    player_id: pid, worn: false, id_hash: 0u64, color_rgb: 0u32,
+                    bar_state: 0u8, enchanted: false, meta_id: 0u32,
+                },
+                .Some(mid) => {
+                    let st: JetpackState = read_jetpack_state(mid, h)
+                    let j: JetpackDef = registry_get(reg, st.id_hash)
+                    let bs: u8 = energy_bar_state(clamp_energy(st.energy, j.capacity, j.creative), j.capacity, j.creative)
+                    WornJetpackKey {
+                        player_id: pid, worn: true, id_hash: j.id_hash, color_rgb: j.color_rgb,
+                        bar_state: bs, enchanted: st.enchanted, meta_id: mid,
+                    }
+                },
+            }
+
+            let prev: Option<WornJetpackKey> = find_worn(cache.entries.view_of(), pid)
+            // Keep the previous valid visual when a freshly queued Blood-range meta_id has not yet drained.
+            let skip_undrained: bool = key.worn && key.meta_id >= 0x8000_0000u32 && key.id_hash == h.id_undefined && prev.is_some()
+            if skip_undrained {
+                if prev is .Some(pk) {
+                    next.push(pk)
+                }
+                i += 1u64
+                continue
+            }
+            let changed: bool = force || match prev {
+                .None => key.worn,
+                .Some(pk) => !same_visual(pk, key),
+            }
+            if changed && eid.bits != ai.ENTITY_NULL.bits {
+                if key.worn {
+                    let vis_patch: Vec<u8> = encode_worn_visual_mcp1(key.color_rgb, key.bar_state, key.enchanted)
+                    let vis_mid: u32 = marrow.Ui.component_intern_client(vis_patch.view_of())
+                    let use_mid: u32 = if vis_mid != META_ID_INVALID { vis_mid } else { key.meta_id }
+                    let one: [marrow.EntityAttachment; 1] = [make_jetpack_attachment(h.item_jetpack, use_mid)]
+                    let _ = marrow.Gpu.entity_attachments_set(eid, one)
+                } else {
+                    let _ = marrow.Gpu.entity_attachments_clear(eid)
+                }
+            }
+            if key.worn {
+                next.push(key)
+            }
+        }
+        i += 1u64
+    }
+
+    // Clear attachments for players who left view.
+    let p: u64 = 0u64
+    while p < cache.entries.len() {
+        let old: WornJetpackKey = cache.entries[p]
+        if old.worn && find_worn(next.view_of(), old.player_id).is_none() {
+            let eid: ai.EntityId = marrow.player_entity(old.player_id)
+            if eid.bits != ai.ENTITY_NULL.bits {
+                let _ = marrow.Gpu.entity_attachments_clear(eid)
+            }
+        }
+        p += 1u64
+    }
+    cache.entries = move next
+}
+
+/// Spawns upstream-matched `minecraft:flame` and `minecraft:smoke` particles at both
+/// thruster nozzles (client-only, zero `.WorldWrite`).
+pub fn spawn_thruster_particles(
+    mut rng: u64,
+    h: CachedHashes,
+    pos: marrow.Vec3d,
+    vel: marrow.Vec3d,
+    yaw_deg: f32,
+    crouching: bool,
+    speed_side: f64,
+) needs { marrow.Gpu } {
+    let jitter: f64 = next_particle_jitter(mut rng)
+    let (left, right): (marrow.Vec3d, marrow.Vec3d) = compute_nozzle_positions(pos, vel, yaw_deg, crouching, speed_side)
+    let pvel: marrow.Vec3d = marrow.Vec3d { x: jitter, y: -0.2f64, z: jitter }
+    let _ = marrow.Gpu.spawn_client_particle(h.particle_flame, left, pvel, 0u64, 0u32)
+    let _ = marrow.Gpu.spawn_client_particle(h.particle_smoke, left, pvel, 0u64, 0u32)
+    let _ = marrow.Gpu.spawn_client_particle(h.particle_flame, right, pvel, 0u64, 0u32)
+    let _ = marrow.Gpu.spawn_client_particle(h.particle_smoke, right, pvel, 0u64, 0u32)
+}

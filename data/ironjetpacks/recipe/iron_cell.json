@@ -1,0 +1,31 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:iron_cell",
+  "category": "misc",
+  "group": "ironjetpacks:cells",
+  "show_notification": false,
+  "pattern": [
+    " R ",
+    "MCM",
+    " R "
+  ],
+  "key": {
+    "M": "#c:ingots/iron",
+    "C": "ironjetpacks:advanced_coil",
+    "R": "#c:dusts/redstone"
+  },
+  "result": {
+    "id": "ironjetpacks:cell",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          14211288
+        ]
+      },
+      "minecraft:item_name": "Iron Energy Cell",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:iron"
+      }
+    }
+  }
+}

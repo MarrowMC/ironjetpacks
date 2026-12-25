@@ -1,0 +1,163 @@
+namespace ironjetpacks
+
+// Localization helpers, dynamic `Item.getName` (`TOOLTIP_KIND_NAME`), and
+// `JetpackItem.appendHoverText` (`TOOLTIP_KIND_LINES`) matching upstream
+// `JetpackItem.java`, `ComponentItem.java`, and `ModTooltips.java` (26.1.2-9.0.4).
+
+priv const TT_GRAY: u32 = 0xAAAA_AAFFu32
+priv const TT_DARK_GRAY: u32 = 0x5555_55FFu32
+priv const TT_WHITE: u32 = 0xFFFF_FFFFu32
+
+/// Looks up `key` in the active locale via `Assets.localize`, returning `fallback` if absent.
+pub fn i18n_get(key: str, fallback: str) -> str needs { marrow.Assets } {
+    let buf: [u8; 256] = [0u8; 256]
+    let n: u32 = marrow.Assets.localize(prim.id_hash_full(key), mut buf)
+    if n == 0u32 {
+        return fallback.clone()
+    }
+    let take: u64 = if n.to_u64() > 256u64 { 256u64 } else { n.to_u64() }
+    let .Ok { value } = (try std.text.from_utf8_slice(buf[0u64..take])) else {
+        return fallback.clone()
+    }
+    if value.is_empty() || value == key {
+        return fallback.clone()
+    }
+    value
+}
+
+/// Replaces the first `"%s"` (or `"%1$s"`) in `tmpl` with `arg`.
+pub fn fmt_one(tmpl: str, arg: str) -> str {
+    let idx: u64 = tmpl.find("%s") ?? tmpl.len()
+    if idx < tmpl.len() {
+        let out: str = tmpl[0u64..idx].clone()
+        out.push(arg)
+        out.push(tmpl[(idx + 2u64)..tmpl.len()])
+        return out
+    }
+    let idx1: u64 = tmpl.find(r"%1$s") ?? tmpl.len()
+    if idx1 < tmpl.len() {
+        let out: str = tmpl[0u64..idx1].clone()
+        out.push(arg)
+        out.push(tmpl[(idx1 + 4u64)..tmpl.len()])
+        return out
+    }
+    tmpl.clone()
+}
+
+/// Resolves `jetpack.<name>.name` if present in the active locale, else `j.display_name`.
+pub fn resolve_jetpack_display_name(j: JetpackDef) -> str needs { marrow.Assets } {
+    let nm: str = j.name.replace(" ", "_")
+    let key: str = "jetpack.$nm.name"
+    i18n_get(key, j.display_name)
+}
+
+/// Resolves the localized display name for a parameterized `(kind, j)` item stack.
+pub fn resolve_param_item_name(kind: ParamItemKind, j: JetpackDef) -> str needs { marrow.Assets } {
+    let dn: str = resolve_jetpack_display_name(j)
+    let fb_lbl: str = param_item_en_label(kind)
+    let fb: str = "%s $fb_lbl"
+    let tmpl: str = i18n_get(param_item_lang_key(kind), fb)
+    fmt_one(tmpl, dn)
+}
+
+priv fn add_tt(line: str, rgba: u32) needs { marrow.Ui } {
+    let _ = marrow.Ui.tooltip_add_line(line, rgba, marrow.TOOLTIP_STYLE_AFTER_TITLE)
+}
+
+priv fn add_stat(key: str, fb: str, val: str) needs { marrow.Ui, marrow.Assets } {
+    let tmpl: str = i18n_get(key, fb)
+    let line: str = fmt_one(tmpl, val)
+    add_tt("§7$line", TT_GRAY)
+}
+
+/// Emits all `JetpackItem.appendHoverText` lines for `(j, st)` into the active tooltip.
+pub fn render_jetpack_tooltip_lines(
+    cfg: Config,
+    ctx: marrow.TooltipContext,
+    j: JetpackDef,
+    st: JetpackState,
+) needs { marrow.Ui, marrow.Assets } {
+    let advanced: bool = (ctx.flags & marrow.TOOLTIP_FLAG_ADVANCED) != 0u32
+    let shift: bool = (ctx.flags & marrow.TOOLTIP_FLAG_SHIFT) != 0u32
+
+    if advanced {
+        let id_tmpl: str = i18n_get("tooltip.ironjetpacks.jetpack_id", "Jetpack ID: %s")
+        let id_line: str = fmt_one(id_tmpl, j.id)
+        add_tt("§8$id_line", TT_DARK_GRAY)
+        add_tt(" ", TT_GRAY)
+    }
+
+    if !j.creative {
+        let e: i32 = clamp_energy(st.energy, j.capacity, false)
+        let es: str = format_number_commas(e)
+        let cs: str = format_number_commas(j.capacity)
+        add_tt("§7$es / $cs FE", TT_GRAY)
+    } else {
+        let inf: str = i18n_get("tooltip.ironjetpacks.infinite", "Infinite")
+        add_tt("§7$inf FE", TT_GRAY)
+    }
+
+    let tier_tmpl: str = i18n_get("tooltip.ironjetpacks.tier", "TIER %s")
+    let tier_val: str = if j.creative { "C" } else { let t: i32 = j.tier; "$t" }
+    let tier_txt: str = fmt_one(tier_tmpl, tier_val)
+    let tier_col: str = rarity_color_code(j.rarity)
+    let eng_txt: str = i18n_get("tooltip.ironjetpacks.engine", "ENGINE")
+    let hov_txt: str = i18n_get("tooltip.ironjetpacks.hover", "HOVER")
+    let hud_txt: str = i18n_get("tooltip.ironjetpacks.hud", "HUD")
+    let eng_col: str = if st.engine { "§a" } else { "§c" }
+    let hov_col: str = if st.hover { "§a" } else { "§c" }
+    let hud_col: str = if st.hud { "§a" } else { "§c" }
+    add_tt("${tier_col}${tier_txt} §7| ${eng_col}${eng_txt} §7| ${hov_col}${hov_txt} §7| ${hud_col}${hud_txt}", TT_GRAY)
+
+    let tp: u8 = if st.throttle_pct > 100u8 { 100u8 } else { st.throttle_pct }
+    add_stat("tooltip.ironjetpacks.throttle", "Throttle: %s", "$tp%")
+
+    if cfg.advanced_tooltips {
+        add_tt(" ", TT_GRAY)
+        if !shift {
+            let hint: str = i18n_get("tooltip.ironjetpacks.hold_shift_for_info", "Hold [SHIFT] for info.")
+            add_tt("§7$hint", TT_GRAY)
+        } else {
+            let u: i32 = j.usage
+            add_stat("tooltip.ironjetpacks.fuel_usage", "Fuel Usage: %s", "$u FE/t")
+            add_stat("tooltip.ironjetpacks.vertical_speed", "Vertical Speed: %s", format_stat_f64(j.speed_vert))
+            add_stat("tooltip.ironjetpacks.vertical_acceleration", "Vertical Acceleration: %s", format_stat_f64(j.accel_vert))
+            add_stat("tooltip.ironjetpacks.horizontal_speed", "Horizontal Speed: %s", format_stat_f64(j.speed_side))
+            add_stat("tooltip.ironjetpacks.hover_speed", "Hover Speed: %s", format_stat_f64(j.speed_hover_slow))
+            add_stat("tooltip.ironjetpacks.hover_ascend_speed", "Hover Ascend Speed: %s", format_stat_f64(j.speed_hover_ascend))
+            add_stat("tooltip.ironjetpacks.hover_descend_speed", "Hover Descend Speed: %s", format_stat_f64(j.speed_hover_descend))
+            add_stat("tooltip.ironjetpacks.sprint_modifier", "Sprint Modifier: %s", format_stat_f64(j.sprint_speed))
+            add_stat("tooltip.ironjetpacks.sprint_vertical_modifier", "Sprint Vertical Multiplier: %s", format_stat_f64(j.sprint_speed_vert))
+            add_stat("tooltip.ironjetpacks.sprint_fuel_modifier", "Sprint Fuel Modifier: %s", format_stat_f64(j.sprint_fuel))
+        }
+    }
+}
+
+/// Applies the localized dynamic display name for `TOOLTIP_KIND_NAME` (preserves rarity tint).
+pub fn apply_dynamic_item_name(kind: ParamItemKind, j: JetpackDef) needs { marrow.Ui, marrow.Assets } {
+    let name: str = resolve_param_item_name(kind, j)
+    let _ = marrow.Ui.tooltip_set_name(name, 0u32, 0u8)
+}
+
+/// Formats an actionbar toggle message (`Toggled Engine ON/OFF`, etc.).
+pub fn format_toggle_overlay(key: str, fb: str, on: bool) -> str needs { marrow.Assets } {
+    let tmpl: str = i18n_get(key, fb)
+    let word: str = if on {
+        let w: str = i18n_get("tooltip.ironjetpacks.on", "ON")
+        "§a$w§r"
+    } else {
+        let w: str = i18n_get("tooltip.ironjetpacks.off", "OFF")
+        "§c$w§r"
+    }
+    let body: str = fmt_one(tmpl, word)
+    "§7$body"
+}
+
+/// Formats an actionbar throttle message (`Throttle set to 80%`).
+pub fn format_throttle_overlay(pct: u8, increased: bool) -> str needs { marrow.Assets } {
+    let tmpl: str = i18n_get("tooltip.ironjetpacks.change_throttle", "Throttle set to %s")
+    let col: str = if increased { "§a" } else { "§c" }
+    let val: str = "${col}${pct}%§r"
+    let body: str = fmt_one(tmpl, val)
+    "§7$body"
+}

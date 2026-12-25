@@ -1,0 +1,31 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:stone_cell",
+  "category": "misc",
+  "group": "ironjetpacks:cells",
+  "show_notification": false,
+  "pattern": [
+    " R ",
+    "MCM",
+    " R "
+  ],
+  "key": {
+    "M": "#c:stones",
+    "C": "ironjetpacks:basic_coil",
+    "R": "#c:dusts/redstone"
+  },
+  "result": {
+    "id": "ironjetpacks:cell",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          8355711
+        ]
+      },
+      "minecraft:item_name": "Stone Energy Cell",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:stone"
+      }
+    }
+  }
+}

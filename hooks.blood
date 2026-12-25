@@ -1,0 +1,1361 @@
+namespace ironjetpacks
+
+// Marrow SDK lifecycle, server-authoritative flight/energy, dynamic crafting,
+// networking, keybinds, HUD phase, tooltip, 3D worn-jetpack rendering,
+// particles, looping sound, command, and config-screen hooks for the unofficial
+// Marrow port of Iron Jetpacks (`BlakeBr0/IronJetpacks` 26.1.2-9.0.4, MIT).
+
+priv const PENDING_CHEST_TTL: u64 = 4u64
+priv const MAX_C2S_DRAIN: u32 = 128u32
+priv const MAX_S2C_DRAIN: u32 = 32u32
+priv const MAX_PLAYERS_SCAN: u64 = 256u64
+
+/// Where a player's active equipped jetpack lives.
+@derive(Copy, Eq)
+pub enum EquippedLoc {
+    /// Vanilla chestplate armor slot (`38`).
+    Chest { pub raw_mirror_meta: u32 }
+    /// `accessories.api.v1` primary slot (e.g. `back`).
+    Accessory { pub uuid_hi: u64, pub uuid_lo: u64, pub entry: AccSlotEntry }
+}
+
+/// Resolved equipped jetpack for a player.
+@derive(Copy, Eq)
+pub struct EquippedJetpack {
+    /// Slot location (chest or accessory).
+    pub loc: EquippedLoc
+    /// Effective `MCP1` `meta_id`.
+    pub meta_id: u32
+    /// Decoded `JetpackState`.
+    pub state: JetpackState
+    /// Index in `JetpackRegistry.items` (`.None` means `UNDEFINED`).
+    pub reg_idx: Option<u64>
+}
+
+/// Heap-allocated mutable mod state (kept inside `std.Box` for tiny stack frames).
+pub struct LiveState {
+    /// Precomputed `xxh64` hashes.
+    pub hashes: CachedHashes
+    /// Active configuration (9 client + 6 common).
+    pub cfg: Config
+    /// Active jetpack registry (server-loaded or S2C-synced).
+    pub reg: JetpackRegistry
+    /// Last observed `Data.data_revision()` on the server.
+    pub last_data_rev: u64
+    /// Whether `registry_reload_from_data` has run at least once for the current world.
+    pub data_loaded: bool
+    /// Whether the `accessories.api.v1` `AccessorySpec` needs to be registered.
+    pub acc_spec_dirty: bool
+    /// Per-player server flight/input/sound/pending-write records.
+    pub players: Vec<PlayerFlightEntry>
+    /// Per-player C2S rate limiter.
+    pub rate_limiter: RateLimiter
+    /// Client: last synced `IN_*` input bitmask.
+    pub client_inputs: u8
+    /// Client: cached `Input.keybinds_revision()`.
+    pub kb_rev: u64
+    /// Client: whether `kb_rev` has been sampled at least once.
+    pub kb_sampled: bool
+    /// Client: whether `ironjetpacks:ascend` is currently unbound.
+    pub ascend_unbound: bool
+    /// Client: whether `ironjetpacks:descend` is currently unbound.
+    pub descend_unbound: bool
+    /// Client: whether the client has requested initial server sync.
+    pub sync_requested: bool
+    /// Client: whether the game is currently paused (`Minecraft.isPaused()`).
+    pub client_paused: bool
+    /// Client: pending persistence of client config keys modified via integrated `/ironjetpacks set`.
+    pub client_cfg_save_pending: bool
+    /// Client: HUD slide animation state.
+    pub hud_anim: HudAnimState
+    /// Client: retained 3D worn-jetpack attachment cache.
+    pub worn_cache: WornRenderCache
+    /// Client: forces a full worn-jetpack attachment refresh on next tick.
+    pub worn_dirty: bool
+    /// Client: PRNG state for thruster particle jitter.
+    pub particle_rng: u64
+    /// Client: native config screen state.
+    pub cfg_screen: ConfigScreenState
+    /// Client: return to parent vanilla screen (e.g. Mod Menu) when closing config.
+    pub cfg_return_parent: bool
+    /// Client: countdown ticks to retry opening `CONFIG_SCREEN_ID` after chat closes.
+    pub pending_cfg_open_ticks: u8
+    /// Client: previous-frame Escape key state.
+    pub prev_esc_down: bool
+    /// Reusable C2S receive buffer.
+    pub c2s_buf: Vec<u8>
+    /// Reusable S2C receive buffer.
+    pub s2c_buf: Vec<u8>
+}
+
+/// Thin state-handle anchor stored via `marrow.StateLease`.
+pub struct StateAnchor {
+    /// Boxed `LiveState`.
+    pub inner: std.Box<LiveState>
+}
+
+/// Allocates a fresh `StateAnchor` with default config and all 14 default jetpacks.
+pub fn new_state_anchor() -> StateAnchor {
+    let cfg: Config = config_default()
+    StateAnchor {
+        inner: std.Box.new<LiveState>(LiveState {
+            hashes: cached_hashes_new()
+            cfg: cfg
+            reg: registry_default()
+            last_data_rev: 0u64
+            data_loaded: false
+            acc_spec_dirty: true
+            players: Vec.new<PlayerFlightEntry>()
+            rate_limiter: rate_limiter_new()
+            client_inputs: 0u8
+            kb_rev: 0u64
+            kb_sampled: false
+            ascend_unbound: true
+            descend_unbound: true
+            sync_requested: false
+            client_paused: false
+            client_cfg_save_pending: false
+            hud_anim: hud_anim_new()
+            worn_cache: worn_render_cache_new()
+            worn_dirty: true
+            particle_rng: 0x494A_3930_345F_3236u64
+            cfg_screen: config_screen_new(cfg)
+            cfg_return_parent: false
+            pending_cfg_open_ticks: 0u8
+            prev_esc_down: false
+            c2s_buf: Vec.filled<u8>(MAX_C2S_BYTES, 0u8)
+            s2c_buf: Vec.filled<u8>(MAX_S2C_BYTES, 0u8)
+        })
+    }
+}
+
+priv fn claim_state() -> Option<marrow.StateLease<StateAnchor>> needs { marrow.Core } {
+    marrow.state_claim<StateAnchor>(|| new_state_anchor())
+}
+
+priv fn send_c2s(chan: u64, msg: C2sMsg) needs { marrow.Net } {
+    let raw: Vec<u8> = encode_c2s(msg)
+    let _ = marrow.Net.send_server(chan, raw.view_of())
+}
+
+priv fn send_sync_to_player(st: LiveState, pid: u32) needs { marrow.Net } {
+    if pid == 0u32 {
+        return
+    }
+    let cfg_pkt: [u8; 3] = encode_s2c_common_cfg(config_pack_common(st.cfg))
+    let _ = marrow.Net.send_player(pid, st.hashes.chan_s2c, cfg_pkt)
+    if encode_s2c_sync_jetpacks(st.reg.items.view_of()) is .Some(pkt) {
+        let _ = marrow.Net.send_player(pid, st.hashes.chan_s2c, pkt.view_of())
+    }
+}
+
+priv fn broadcast_common_cfg(st: LiveState) needs { marrow.WorldRead, marrow.Net } {
+    let pids: [u32; 256] = [0u32; 256]
+    let cnt: u32 = marrow.WorldRead.player_list(mut pids)
+    let n: u64 = if cnt.to_u64() < MAX_PLAYERS_SCAN { cnt.to_u64() } else { MAX_PLAYERS_SCAN }
+    let pkt: [u8; 3] = encode_s2c_common_cfg(config_pack_common(st.cfg))
+    let i: u64 = 0u64
+    while i < n {
+        if pids[i] != 0u32 {
+            let _ = marrow.Net.send_player(pids[i], st.hashes.chan_s2c, pkt)
+        }
+        i += 1u64
+    }
+}
+
+priv fn broadcast_jetpacks(st: LiveState) needs { marrow.WorldRead, marrow.Net } {
+    let .Some(pkt) = encode_s2c_sync_jetpacks(st.reg.items.view_of()) else { return }
+    let pids: [u32; 256] = [0u32; 256]
+    let cnt: u32 = marrow.WorldRead.player_list(mut pids)
+    let n: u64 = if cnt.to_u64() < MAX_PLAYERS_SCAN { cnt.to_u64() } else { MAX_PLAYERS_SCAN }
+    let i: u64 = 0u64
+    while i < n {
+        if pids[i] != 0u32 {
+            let _ = marrow.Net.send_player(pids[i], st.hashes.chan_s2c, pkt.view_of())
+        }
+        i += 1u64
+    }
+}
+
+priv fn stop_player_sound(h: CachedHashes, pid: u32, dim: i32) needs { marrow.WorldWrite } {
+    let vid: u64 = SOUND_VOICE_BASE | pid.to_u64()
+    marrow.WorldWrite.play_sound(
+        h.sound_jetpack, vid, dim,
+        marrow.Vec3d { x: 0.0f64, y: 0.0f64, z: 0.0f64 },
+        0.0f32, 1.0f32, wire.SOUND_STOP,
+    )
+}
+
+priv fn resolve_local_player_id() -> u32 needs { marrow.Core, marrow.WorldRead } {
+    let ev_pid: u32 = marrow.Core.event_context().player_id
+    if ev_pid != 0u32 {
+        return ev_pid
+    }
+    let pids: [u32; 4] = [0u32; 4]
+    let n: u32 = marrow.WorldRead.player_list(mut pids)
+    if n > 0u32 { pids[0u64] } else { 0u32 }
+}
+
+/// Finds the player's equipped jetpack (chestplate slot `38` first, then `accessories`
+/// primary slot when `cfg.curios_integration` is enabled and `jetpack.curios` is `true`).
+pub fn find_equipped_jetpack(
+    reg: JetpackRegistry,
+    cfg: Config,
+    h: CachedHashes,
+    pid: u32,
+    pending: Option<PlayerFlightEntry>,
+    tick: u64,
+) -> Option<EquippedJetpack> needs { marrow.Core, marrow.WorldRead } {
+    if pid == 0u32 {
+        return .None
+    }
+    let csh: marrow.StackHandle = marrow.WorldRead.player_slot_get(pid, SLOT_CHESTPLATE)
+    if !marrow.stack_handle_is_empty(csh) && csh.key.bits == h.item_jetpack {
+        let raw_mid: u32 = stack_meta_id(csh)
+        if raw_mid == META_ID_INVALID {
+            return .None
+        }
+        let eff_mid: u32 = raw_mid
+        if pending is .Some(pe) {
+            if pe.has_pending_chest && tick <= pe.pending_until_tick && raw_mid == pe.pending_old_meta {
+                eff_mid = pe.pending_new_meta
+            }
+        }
+        let js: JetpackState = read_jetpack_state(eff_mid, h)
+        let ridx: Option<u64> = registry_find_index(reg, js.id_hash)
+        return .Some(EquippedJetpack {
+            loc: .Chest { raw_mirror_meta: raw_mid }
+            meta_id: eff_mid
+            state: js
+            reg_idx: ridx
+        })
+    }
+
+    if cfg.curios_integration && acc_is_available() {
+        if marrow.WorldRead.player_uuid(pid) is .Some((uhi, ulo)) {
+            if uhi != 0u64 || ulo != 0u64 {
+                let eq: Vec<AccSlotEntry> = acc_get_equipped(uhi, ulo, false)
+                let i: u64 = 0u64
+                while i < eq.len() {
+                    let e: AccSlotEntry = eq[i]
+                    if !e.cosmetic && e.count >= 1u32 && e.item_hash == h.item_jetpack {
+                        let mid: u32 = if e.meta_id == META_ID_INVALID { 0u32 } else { e.meta_id }
+                        let js: JetpackState = read_jetpack_state(mid, h)
+                        let ridx: Option<u64> = registry_find_index(reg, js.id_hash)
+                        let allow_curio: bool = match ridx {
+                            .Some(idx) => reg.items[idx].curios,
+                            .None => false,
+                        }
+                        if allow_curio {
+                            return .Some(EquippedJetpack {
+                                loc: .Accessory { uuid_hi: uhi, uuid_lo: ulo, entry: e }
+                                meta_id: mid
+                                state: js
+                                reg_idx: ridx
+                            })
+                        }
+                    }
+                    i += 1u64
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn write_equipped_jetpack(
+    mut st: LiveState,
+    pid: u32,
+    eq: EquippedJetpack,
+    new_mid: u32,
+    tick: u64,
+) -> bool needs { marrow.Core, marrow.WorldWrite } {
+    match eq.loc {
+        .Chest { raw_mirror_meta } => {
+            let sh: marrow.StackHandle = make_stack_handle(st.hashes.item_jetpack, 1u32, new_mid)
+            if !marrow.WorldWrite.set_player_slot(pid, SLOT_CHESTPLATE, sh) {
+                return false
+            }
+            if ensure_player_entry(mut st.players, pid) is .Some(idx) {
+                st.players[idx].has_pending_chest = true
+                st.players[idx].pending_until_tick = tick + PENDING_CHEST_TTL
+                st.players[idx].pending_old_meta = raw_mirror_meta
+                st.players[idx].pending_new_meta = new_mid
+            }
+            true
+        },
+        .Accessory { uuid_hi, uuid_lo, entry } => {
+            let next: AccSlotEntry = entry
+            next.meta_id = new_mid
+            acc_set_slot(uuid_hi, uuid_lo, next)
+        },
+    }
+}
+
+priv fn mutate_equipped_toggle(
+    mut st: LiveState,
+    pid: u32,
+    msg: C2sMsg,
+    tick: u64,
+) needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let pe: Option<PlayerFlightEntry> = match find_player_entry(st.players.view_of(), pid) {
+        .Some(i) => .Some(st.players[i]),
+        .None => .None,
+    }
+    let .Some(eq) = find_equipped_jetpack(st.reg, st.cfg, st.hashes, pid, pe, tick) else {
+        return
+    }
+    let j: JetpackDef = match eq.reg_idx {
+        .Some(i) => jetpack_clone(st.reg.items[i]),
+        .None => jetpack_clone(st.reg.undefined),
+    }
+    let js: JetpackState = eq.state
+    match msg {
+        .ToggleEngine => { js.engine = !js.engine },
+        .ToggleHover => { js.hover = !js.hover },
+        .ToggleHud => { js.hud = !js.hud },
+        .IncrementThrottle => { js.throttle_pct = increment_throttle_pct(js.throttle_pct) },
+        .DecrementThrottle => { js.throttle_pct = decrement_throttle_pct(js.throttle_pct) },
+        _ => return,
+    }
+    let full_init: bool = !eq.state.has_mcp1_id && eq.reg_idx.is_some()
+    let .Some(new_mid) = write_jetpack_meta(eq.meta_id, j, js, st.cfg.enchantable_jetpacks, full_init, false) else {
+        return
+    }
+    let _ = write_equipped_jetpack(mut st, pid, eq, new_mid, tick)
+}
+
+priv fn refresh_keybind_unbound(mut st: LiveState) needs { marrow.Input } {
+    let rev: u64 = marrow.Input.keybinds_revision()
+    if st.kb_sampled && rev == st.kb_rev {
+        return
+    }
+    st.kb_rev = rev
+    st.kb_sampled = true
+    let total: u32 = marrow.Input.keybind_count()
+    let asc_u: bool = true
+    let desc_u: bool = true
+    let buf: [marrow.KeybindInfo; 32] = [marrow.keybind_info_empty(); 32]
+    let start: u32 = 0u32
+    while start < total && start < 2048u32 {
+        let got: u32 = marrow.Input.keybinds(start, mut buf)
+        if got == 0u32 {
+            break
+        }
+        let i: u64 = 0u64
+        while i < got.to_u64() && i < 32u64 {
+            let info: marrow.KeybindInfo = buf[i]
+            let is_u: bool = (info.flags & marrow.KEYBIND_FLAG_UNBOUND) != 0u32
+                || (info.key_type == marrow.KEY_TYPE_KEYBOARD && info.key_code == 0i32)
+            if info.id_hash == st.hashes.kb_ascend {
+                asc_u = is_u
+            } else if info.id_hash == st.hashes.kb_descend {
+                desc_u = is_u
+            }
+            i += 1u64
+        }
+        start += got
+    }
+    st.ascend_unbound = asc_u
+    st.descend_unbound = desc_u
+}
+
+priv fn close_config_screen_ui(mut st: LiveState) needs { marrow.Ui } {
+    let ret_parent: bool = st.cfg_return_parent
+    st.cfg_return_parent = false
+    config_screen_reset(mut st.cfg_screen)
+    if ret_parent {
+        if !marrow.Ui.open_vanilla_screen(marrow.VANILLA_SCREEN_RETURN_PARENT) {
+            let _ = marrow.Ui.close_local_screen()
+        }
+    } else {
+        let _ = marrow.Ui.close_local_screen()
+    }
+}
+
+priv fn commit_config_draft(mut st: LiveState) needs { marrow.Save, marrow.Net } {
+    let old_common: u8 = config_pack_common(st.cfg)
+    let draft: Config = st.cfg_screen.draft
+    let new_common: u8 = config_pack_common(draft)
+    // Always apply and persist client-owned keys locally.
+    st.cfg.jetpack_sounds = draft.jetpack_sounds
+    st.cfg.jetpack_particles = draft.jetpack_particles
+    st.cfg.advanced_tooltips = draft.advanced_tooltips
+    st.cfg.hud_enable = draft.hud_enable
+    st.cfg.hud_position = draft.hud_position
+    st.cfg.hud_offset_x = draft.hud_offset_x
+    st.cfg.hud_offset_y = draft.hud_offset_y
+    st.cfg.hud_animation_speed = clamp_anim_speed(draft.hud_animation_speed)
+    st.cfg.hud_show_over_chat = draft.hud_show_over_chat
+    config_save_client(st.cfg)
+    st.worn_dirty = true
+    // Request server-authoritative update for common keys (enforces perm_level >= 2 on server).
+    if new_common != old_common {
+        send_c2s(st.hashes.chan_c2s, .SetCommonConfig { bits: new_common })
+    }
+}
+
+priv fn poll_escape_close(mut st: LiveState) needs { marrow.Ui, marrow.Input } {
+    let esc: bool = marrow.Input.key_down(marrow.KEY_ESCAPE)
+    let just_esc: bool = esc && !st.prev_esc_down
+    st.prev_esc_down = esc
+    if just_esc && st.cfg_screen.open && marrow.Ui.gui_screen_open()
+        && marrow.Ui.gui_screen_id() == CONFIG_SCREEN_ID.to_u32()
+    {
+        close_config_screen_ui(mut st)
+    }
+}
+
+priv fn try_give_stack(pid: u32, item_hash: u64, meta_id: u32) -> bool needs { marrow.WorldRead, marrow.WorldWrite } {
+    let s: u16 = 0u16
+    while s < PLAYER_MAIN_SLOTS {
+        let cur: marrow.StackHandle = marrow.WorldRead.player_slot_get(pid, s)
+        if marrow.stack_handle_is_empty(cur) {
+            return marrow.WorldWrite.set_player_slot(pid, s, make_stack_handle(item_hash, 1u32, meta_id))
+        }
+        s += 1u16
+    }
+    false
+}
+
+priv fn reload_registry_now(mut st: LiveState) -> (u32, u32) needs { marrow.Core, marrow.Data } {
+    let (cnt, errs): (u32, u32) = registry_reload_from_data(mut st.reg)
+    st.last_data_rev = marrow.Data.data_revision()
+    st.data_loaded = true
+    st.worn_dirty = true
+    if errs > 0u32 {
+        marrow.Core.log(.Warn, "[Iron Jetpacks] Loaded $cnt jetpack(s) with $errs invalid JSON file(s) skipped.")
+    } else {
+        marrow.Core.log(.Info, "[Iron Jetpacks] Loaded $cnt jetpack type(s).")
+    }
+    (cnt, errs)
+}
+
+priv fn handle_client_keybinds(mut st: LiveState, pid: u32) needs {
+    marrow.Core, marrow.Ui, marrow.Input, marrow.WorldRead, marrow.Assets, marrow.Net
+} {
+    let h: CachedHashes = st.hashes
+    let p_eng: bool = marrow.Input.keybind_just_pressed(h.kb_engine)
+    let p_hov: bool = marrow.Input.keybind_just_pressed(h.kb_hover)
+    let p_hud: bool = marrow.Input.keybind_just_pressed(h.kb_hud)
+    let p_inc: bool = marrow.Input.keybind_just_pressed(h.kb_inc_throttle)
+    let p_dec: bool = marrow.Input.keybind_just_pressed(h.kb_dec_throttle)
+    if !p_eng && !p_hov && !p_hud && !p_inc && !p_dec {
+        return
+    }
+    let tick: u64 = marrow.Core.tick()
+    let pe: Option<PlayerFlightEntry> = match find_player_entry(st.players.view_of(), pid) {
+        .Some(i) => .Some(st.players[i]),
+        .None => .None,
+    }
+    let .Some(eq) = find_equipped_jetpack(st.reg, st.cfg, h, pid, pe, tick) else {
+        return
+    }
+    let js: JetpackState = eq.state
+    if p_eng {
+        js.engine = !js.engine
+        send_c2s(h.chan_c2s, .ToggleEngine)
+        let msg: str = format_toggle_overlay("tooltip.ironjetpacks.toggle_engine", "Toggled Engine %s", js.engine)
+        let _ = marrow.Ui.add_client_message(msg, marrow.CLIENT_MSG_ACTIONBAR)
+    }
+    if p_hov {
+        js.hover = !js.hover
+        send_c2s(h.chan_c2s, .ToggleHover)
+        let msg: str = format_toggle_overlay("tooltip.ironjetpacks.toggle_hover", "Toggled Hover %s", js.hover)
+        let _ = marrow.Ui.add_client_message(msg, marrow.CLIENT_MSG_ACTIONBAR)
+    }
+    if p_hud {
+        js.hud = !js.hud
+        send_c2s(h.chan_c2s, .ToggleHud)
+        let msg: str = format_toggle_overlay("tooltip.ironjetpacks.toggle_hud", "Toggled HUD %s", js.hud)
+        let _ = marrow.Ui.add_client_message(msg, marrow.CLIENT_MSG_ACTIONBAR)
+    }
+    if p_inc {
+        js.throttle_pct = increment_throttle_pct(js.throttle_pct)
+        send_c2s(h.chan_c2s, .IncrementThrottle)
+        let msg: str = format_throttle_overlay(js.throttle_pct, true)
+        let _ = marrow.Ui.add_client_message(msg, marrow.CLIENT_MSG_ACTIONBAR)
+    }
+    if p_dec {
+        js.throttle_pct = decrement_throttle_pct(js.throttle_pct)
+        send_c2s(h.chan_c2s, .DecrementThrottle)
+        let msg: str = format_throttle_overlay(js.throttle_pct, false)
+        let _ = marrow.Ui.add_client_message(msg, marrow.CLIENT_MSG_ACTIONBAR)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Exported Marrow lifecycle hooks
+// ---------------------------------------------------------------------------
+
+/// Initializes mod state and loads `config/ironjetpacks.bcfg`.
+pub fn on_init() needs { marrow.Core, marrow.Save } {
+    let .Some(lease) = claim_state() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    sl[0u64].cfg = config_load_all()
+    sl[0u64].acc_spec_dirty = true
+    sl[0u64].worn_dirty = true
+    let _ = acc_register_jetpack_spec(sl[0u64].cfg.curios_integration, sl[0u64].hashes)
+}
+
+/// Releases mod state cleanly on shutdown.
+pub fn on_shutdown() needs { marrow.Core } {
+    marrow.state_drop<StateAnchor>()
+}
+
+/// Resets transient session state and reloads common config + stacked jetpack JSONs on world load.
+pub fn on_world_load() needs { marrow.Core, marrow.Save, marrow.Data, marrow.WorldWrite } {
+    let .Some(lease) = claim_state() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    let h: CachedHashes = sl[0u64].hashes
+    let i: u64 = 0u64
+    while i < sl[0u64].players.len() {
+        if sl[0u64].players[i].sound_playing {
+            stop_player_sound(h, sl[0u64].players[i].player_id, sl[0u64].players[i].last_dim)
+        }
+        i += 1u64
+    }
+    sl[0u64].players.clear()
+    sl[0u64].rate_limiter.buckets.clear()
+    sl[0u64].client_inputs = 0u8
+    sl[0u64].sync_requested = false
+    sl[0u64].worn_cache.entries.clear()
+    sl[0u64].worn_dirty = true
+    sl[0u64].hud_anim = hud_anim_new()
+    sl[0u64].cfg_return_parent = false
+    sl[0u64].pending_cfg_open_ticks = 0u8
+    config_screen_reset(mut sl[0u64].cfg_screen)
+    config_load_common(mut sl[0u64].cfg)
+    let _ = reload_registry_now(mut sl[0u64])
+    sl[0u64].acc_spec_dirty = !acc_register_jetpack_spec(sl[0u64].cfg.curios_integration, h)
+}
+
+/// Reloads `config/ironjetpacks.bcfg` when the host notifies a config change.
+pub fn on_config_reload() needs { marrow.Core, marrow.Save, marrow.WorldRead, marrow.Net } {
+    let .Some(lease) = claim_state() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    let prev_acc: bool = sl[0u64].cfg.curios_integration
+    config_load_common(mut sl[0u64].cfg)
+    if (marrow.Core.host_caps_mask() & marrow.CALLER_CAP_UI) != 0u64 {
+        config_load_client(mut sl[0u64].cfg)
+    }
+    if sl[0u64].cfg.curios_integration != prev_acc {
+        sl[0u64].acc_spec_dirty = true
+    }
+    sl[0u64].worn_dirty = true
+    broadcast_common_cfg(sl[0u64])
+}
+
+/// Syncs common config and loaded jetpack definitions to a joining player.
+pub fn on_player_join() needs { marrow.Core, marrow.Net } {
+    let pid: u32 = marrow.Core.event_context().player_id
+    if pid == 0u32 {
+        return
+    }
+    let .Some(lease) = claim_state() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    let _ = remove_player_entry(mut sl[0u64].players, pid)
+    send_sync_to_player(sl[0u64], pid)
+}
+
+/// Clears held flight input and stops any looping thruster sound when a player disconnects.
+pub fn on_player_leave() needs { marrow.Core, marrow.WorldWrite } {
+    let pid: u32 = marrow.Core.event_context().player_id
+    if pid == 0u32 {
+        return
+    }
+    let .Some(lease) = claim_state() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    if remove_player_entry(mut sl[0u64].players, pid) is .Some(old) {
+        if old.sound_playing {
+            stop_player_sound(sl[0u64].hashes, pid, old.last_dim)
+        }
+    }
+}
+
+/// Evaluates `marrow:custom_crafting` recipes for cells, thrusters, capacitors,
+/// base jetpacks, and component-preserving `JetpackUpgradeRecipe` upgrades.
+pub fn on_craft_eval() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Data } {
+    let .Some(ci) = marrow.WorldWrite.craft_input() else { return }
+    if ci.width != 3u8 || ci.height != 3u8 {
+        return
+    }
+    let (h, cfg, reg): (CachedHashes, Config, JetpackRegistry) = match marrow.state_try_claim<StateAnchor>() {
+        .Ready { lease } => {
+            let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+            let hh: CachedHashes = sl[0u64].hashes
+            let cc: Config = sl[0u64].cfg
+            let rr: JetpackRegistry = registry_clone(sl[0u64].reg)
+            marrow.state_release<StateAnchor>(move lease)
+            (hh, cc, rr)
+        },
+        _ => (cached_hashes_new(), config_default(), registry_default()),
+    }
+    let .Some(m) = match_craft_recipe(reg, cfg, h, ci.recipe_hash, ci.width, ci.height, ci.slots.view_of()) else {
+        return
+    }
+    let j: JetpackDef = jetpack_clone(reg.items[m.jetpack_idx])
+    let out_mid_opt: Option<u32> = match m.kind {
+        .Jetpack => {
+            let base_mid: u32 = if m.is_upgrade { m.src_meta_id } else { 0u32 }
+            let js: JetpackState = if m.is_upgrade {
+                read_jetpack_state(m.src_meta_id, h)
+            } else {
+                jetpack_state_default()
+            }
+            js.id_hash = j.id_hash
+            js.energy = clamp_energy(js.energy, j.capacity, j.creative)
+            write_jetpack_meta(base_mid, j, js, cfg.enchantable_jetpacks, true, false)
+        },
+        _ => write_component_meta(j, m.kind),
+    }
+    let .Some(out_mid) = out_mid_opt else { return }
+    let out_hash: u64 = param_item_hash(h, m.kind)
+    let empty_rem: [marrow.StackHandle; 0] = []
+    let _ = marrow.WorldWrite.set_craft_output(make_stack_handle(out_hash, 1u32, out_mid), empty_rem)
+}
+
+/// Server tick: watches `/reload` for jetpack JSONs, ensures `accessories` spec,
+/// runs server-authoritative jetpack flight physics & energy drain, and updates
+/// looping `ironjetpacks:jetpack` voices on integrated singleplayer.
+pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite, marrow.Data, marrow.Net } {
+    let .Some(lease) = claim_state() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    let tick: u64 = marrow.Core.tick()
+    let h: CachedHashes = sl[0u64].hashes
+
+    // Reload stacked jetpack JSON definitions on `/reload`.
+    let rev: u64 = marrow.Data.data_revision()
+    if !sl[0u64].data_loaded || rev != sl[0u64].last_data_rev {
+        let _ = reload_registry_now(mut sl[0u64])
+        broadcast_jetpacks(sl[0u64])
+    }
+
+    // Register `accessories.api.v1` spec once available (or after config toggle).
+    if sl[0u64].acc_spec_dirty && acc_is_available() {
+        if acc_register_jetpack_spec(sl[0u64].cfg.curios_integration, h) {
+            sl[0u64].acc_spec_dirty = false
+        }
+    }
+
+    let pids: [u32; 256] = [0u32; 256]
+    let cnt: u32 = marrow.WorldRead.player_list(mut pids)
+    let n: u64 = if cnt.to_u64() < MAX_PLAYERS_SCAN { cnt.to_u64() } else { MAX_PLAYERS_SCAN }
+    let has_local_ui: bool = (marrow.Core.host_caps_mask() & marrow.CALLER_CAP_UI) != 0u64
+
+    let i: u64 = 0u64
+    while i < n {
+        let pid: u32 = pids[i]
+        if pid != 0u32 {
+            let .Some(pidx) = ensure_player_entry(mut sl[0u64].players, pid) else {
+                i += 1u64
+                continue
+            }
+            let dim: i32 = marrow.WorldRead.player_dim(pid)
+            if sl[0u64].players[pidx].has_dim && sl[0u64].players[pidx].last_dim != dim {
+                // Matches upstream `InputHandler.onPlayerChangedDimension`.
+                sl[0u64].players[pidx].inputs = 0u8
+            }
+            sl[0u64].players[pidx].last_dim = dim
+            sl[0u64].players[pidx].has_dim = true
+
+            // Expire pending chest mirror guard once caught up or timed out.
+            if sl[0u64].players[pidx].has_pending_chest && tick > sl[0u64].players[pidx].pending_until_tick {
+                sl[0u64].players[pidx].has_pending_chest = false
+            }
+
+            let pe: PlayerFlightEntry = sl[0u64].players[pidx]
+            let eq_opt: Option<EquippedJetpack> = find_equipped_jetpack(sl[0u64].reg, sl[0u64].cfg, h, pid, .Some(pe), tick)
+            let want_sound: bool = false
+            let sound_pos: marrow.Vec3d = marrow.Vec3d { x: 0.0f64, y: 0.0f64, z: 0.0f64 }
+
+            if eq_opt is .Some(eq) {
+                let j: JetpackDef = match eq.reg_idx {
+                    .Some(ri) => jetpack_clone(sl[0u64].reg.items[ri]),
+                    .None => jetpack_clone(sl[0u64].reg.undefined),
+                }
+                let js: JetpackState = eq.state
+                let cur_mid: u32 = eq.meta_id
+                let need_init: bool = !js.has_mcp1_id && eq.reg_idx.is_some()
+
+                if marrow.WorldRead.player_vitals(pid) is .Some(vit) {
+                    let (pos, yaw, _pitch): (marrow.Vec3d, f32, f32) = match marrow.WorldRead.player_pose(pid) {
+                        .Some(pp) => pp,
+                        .None => (marrow.WorldRead.player_pos(pid), 0.0f32, 0.0f32),
+                    }
+                    let on_ground: bool = (vit.flags & marrow.PLAYER_FLAG_ON_GROUND) != 0u32
+                    let in_water: bool = (vit.flags & marrow.PLAYER_FLAG_IN_WATER) != 0u32
+                    let crouching: bool = (vit.flags & marrow.PLAYER_FLAG_SNEAKING) != 0u32
+                    let sprinting: bool = (vit.flags & marrow.PLAYER_FLAG_SPRINTING) != 0u32
+                    let fall_flying: bool = (vit.flags & marrow.PLAYER_FLAG_FALL_FLYING) != 0u32
+                    let dead: bool = (vit.flags & marrow.PLAYER_FLAG_DEAD) != 0u32
+                    let p_creative: bool = vit.game_mode == marrow.GAME_MODE_CREATIVE
+                    let p_spec: bool = vit.game_mode == marrow.GAME_MODE_SPECTATOR
+
+                    if !dead && !p_spec {
+                        let old_e: i32 = clamp_energy(js.energy, j.capacity, j.creative)
+                        let old_bs: u8 = energy_bar_state(old_e, j.capacity, j.creative)
+                        let out: FlightTickOutput = step_jetpack_flight(FlightTickInput {
+                            stats: jetpack_stats_of(j)
+                            energy: old_e
+                            engine_on: js.engine
+                            hover_on: js.hover
+                            throttle_pct: js.throttle_pct
+                            inputs: pe.inputs
+                            vx: vit.vx
+                            vy: vit.vy
+                            vz: vit.vz
+                            yaw_deg: yaw
+                            on_ground: on_ground
+                            in_water: in_water
+                            crouching: crouching
+                            sprinting: sprinting
+                            fall_flying: fall_flying
+                            player_creative: p_creative
+                            player_spectator: p_spec
+                        })
+
+                        if out.energy_changed || need_init {
+                            js.energy = out.new_energy
+                            let new_bs: u8 = energy_bar_state(js.energy, j.capacity, j.creative)
+                            let bucket_changed: bool = new_bs != old_bs
+                            if write_jetpack_meta(cur_mid, j, js, sl[0u64].cfg.enchantable_jetpacks, need_init, bucket_changed) is .Some(nmid) {
+                                let _ = write_equipped_jetpack(mut sl[0u64], pid, eq, nmid, tick)
+                            }
+                        }
+
+                        if out.active {
+                            let flags: u32 = marrow.MOVE_SET_THRUST | marrow.MOVE_NO_FALL_DAMAGE
+                            let _ = marrow.WorldWrite.player_set_move(
+                                pid, flags, 0.0f32, 0.0f32, 0.0f32,
+                                out.vx.to_f32(), out.vy.to_f32(), out.vz.to_f32(),
+                            )
+                            sl[0u64].players[pidx].last_thrust_tick = tick
+                            sl[0u64].players[pidx].last_vx = out.vx
+                            sl[0u64].players[pidx].last_vy = out.vy
+                            sl[0u64].players[pidx].last_vz = out.vz
+                        }
+
+                        let flying: bool = is_jetpack_flying(
+                            p_spec, p_creative, j.creative, js.engine, js.hover,
+                            js.energy, on_ground, pe.inputs,
+                        )
+                        if flying && has_local_ui && sl[0u64].cfg.jetpack_sounds && !sl[0u64].client_paused {
+                            want_sound = true
+                            // Matches upstream `JetpackSound.java:45` (`y = pos.y - 10`).
+                            sound_pos = marrow.Vec3d { x: pos.x, y: pos.y - 10.0f64, z: pos.z }
+                        }
+                    } else if need_init {
+                        if write_jetpack_meta(cur_mid, j, js, sl[0u64].cfg.enchantable_jetpacks, true, false) is .Some(nmid) {
+                            let _ = write_equipped_jetpack(mut sl[0u64], pid, eq, nmid, tick)
+                        }
+                    }
+                }
+            }
+
+            if want_sound {
+                let vid: u64 = SOUND_VOICE_BASE | pid.to_u64()
+                let sflags: u16 = wire.SOUND_LOOP | wire.SOUND_SRC_PLAYERS
+                    | (if sl[0u64].players[pidx].sound_playing { wire.SOUND_UPDATE } else { 0u16 })
+                marrow.WorldWrite.play_sound(h.sound_jetpack, vid, dim, sound_pos, 1.0f32, 1.0f32, sflags)
+                sl[0u64].players[pidx].sound_playing = true
+            } else if sl[0u64].players[pidx].sound_playing {
+                stop_player_sound(h, pid, dim)
+                sl[0u64].players[pidx].sound_playing = false
+            }
+        }
+        i += 1u64
+    }
+}
+
+/// Server C2S packet handler (strict validation, rate limiting, zero client-trusted energy).
+pub fn on_net_c2s() needs { marrow.Core, marrow.Save, marrow.WorldRead, marrow.WorldWrite, marrow.Net } {
+    let .Some(lease) = claim_state() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    let chan: u64 = sl[0u64].hashes.chan_c2s
+    let tick: u64 = marrow.Core.tick()
+    let drained: u32 = 0u32
+    while drained < MAX_C2S_DRAIN {
+        drained += 1u32
+        let .Some((sender_id, len)) = marrow.Net.recv(chan, mut sl[0u64].c2s_buf.view_of_mut()) else {
+            break
+        }
+        if sender_id == 0u32 || len.to_u64() > MAX_C2S_BYTES {
+            continue
+        }
+        if !rate_limiter_allow(mut sl[0u64].rate_limiter, sender_id, tick) {
+            continue
+        }
+        let .Some(msg) = decode_c2s(sl[0u64].c2s_buf.view_of()[0u64..len.to_u64()]) else {
+            continue
+        }
+        match msg {
+            .UpdateInput { bits } => {
+                if ensure_player_entry(mut sl[0u64].players, sender_id) is .Some(idx) {
+                    sl[0u64].players[idx].inputs = bits & IN_VALID_MASK
+                }
+            },
+            .RequestSync => send_sync_to_player(sl[0u64], sender_id),
+            .SetCommonConfig { bits } => {
+                if marrow.WorldRead.player_perm_level(sender_id) >= 2u8 {
+                    let prev_acc: bool = sl[0u64].cfg.curios_integration
+                    if config_apply_common_bits(mut sl[0u64].cfg, bits) {
+                        config_save_common(sl[0u64].cfg)
+                        if sl[0u64].cfg.curios_integration != prev_acc {
+                            sl[0u64].acc_spec_dirty = true
+                        }
+                        sl[0u64].worn_dirty = true
+                        broadcast_common_cfg(sl[0u64])
+                    }
+                }
+            },
+            _ => mutate_equipped_toggle(mut sl[0u64], sender_id, msg, tick),
+        }
+    }
+}
+
+/// Client S2C packet handler (`SyncJetpacks`, `SyncCommonConfig`, `OpenConfig`).
+pub fn on_net_s2c() needs { marrow.Core, marrow.Net, marrow.Ui } {
+    let .Some(lease) = claim_state() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    let chan: u64 = sl[0u64].hashes.chan_s2c
+    let drained: u32 = 0u32
+    while drained < MAX_S2C_DRAIN {
+        drained += 1u32
+        let .Some((_sender, len)) = marrow.Net.recv(chan, mut sl[0u64].s2c_buf.view_of_mut()) else {
+            break
+        }
+        if len.to_u64() > MAX_S2C_BYTES {
+            continue
+        }
+        let .Some(msg) = decode_s2c(sl[0u64].s2c_buf.view_of()[0u64..len.to_u64()]) else {
+            continue
+        }
+        match msg {
+            .SyncJetpacks { items } => {
+                registry_replace_all(mut sl[0u64].reg, items.view_of())
+                sl[0u64].worn_dirty = true
+            },
+            .SyncCommonConfig { bits } => {
+                if config_apply_common_bits(mut sl[0u64].cfg, bits) {
+                    sl[0u64].worn_dirty = true
+                }
+            },
+            .OpenConfig => {
+                if !marrow.Ui.gui_screen_open() && marrow.Ui.open_local_screen(CONFIG_SCREEN_ID) {
+                    sl[0u64].cfg_return_parent = false
+                    let c: Config = sl[0u64].cfg
+                    config_screen_begin(mut sl[0u64].cfg_screen, c)
+                } else {
+                    sl[0u64].pending_cfg_open_ticks = 20u8
+                }
+            },
+        }
+    }
+}
+
+/// Client tick: polls keybinds and held movement keys, syncs 3D worn jetpacks,
+/// spawns thruster flame/smoke particles, and manages config-screen lifecycle.
+pub fn on_client_tick() needs {
+    marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marrow.WorldRead, marrow.Assets, marrow.Save, marrow.Net
+} {
+    let .Some(lease) = claim_state() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+
+    if sl[0u64].client_cfg_save_pending {
+        sl[0u64].client_cfg_save_pending = false
+        config_save_client(sl[0u64].cfg)
+    }
+
+    if !sl[0u64].sync_requested {
+        sl[0u64].sync_requested = true
+        send_c2s(sl[0u64].hashes.chan_c2s, .RequestSync)
+    }
+
+    let scr_open: bool = marrow.Ui.gui_screen_open()
+    let scr_id: u32 = if scr_open { marrow.Ui.gui_screen_id() } else { 0u32 }
+
+    if sl[0u64].pending_cfg_open_ticks > 0u8 {
+        if !scr_open && marrow.Ui.open_local_screen(CONFIG_SCREEN_ID) {
+            sl[0u64].pending_cfg_open_ticks = 0u8
+            sl[0u64].cfg_return_parent = false
+            let c: Config = sl[0u64].cfg
+            config_screen_begin(mut sl[0u64].cfg_screen, c)
+        } else {
+            sl[0u64].pending_cfg_open_ticks -= 1u8
+        }
+    }
+
+    if sl[0u64].cfg_screen.open {
+        if scr_open && scr_id == CONFIG_SCREEN_ID.to_u32() {
+            sl[0u64].cfg_screen.host_seen_open = true
+            sl[0u64].cfg_screen.open_grace_ticks = 0u8
+        } else if !sl[0u64].cfg_screen.host_seen_open && sl[0u64].cfg_screen.open_grace_ticks > 0u8 {
+            sl[0u64].cfg_screen.open_grace_ticks -= 1u8
+        } else {
+            sl[0u64].cfg_return_parent = false
+            config_screen_reset(mut sl[0u64].cfg_screen)
+        }
+    }
+
+    poll_escape_close(mut sl[0u64])
+    refresh_keybind_unbound(mut sl[0u64])
+
+    let cam: marrow.CameraState = marrow.Gpu.camera_state()
+    let paused: bool = (cam.flags & marrow.CAMERA_FLAG_PAUSED) != 0u8
+    sl[0u64].client_paused = paused
+
+    // Sync retained 3D worn-jetpack attachments for all visible players.
+    let force_worn: bool = sl[0u64].worn_dirty
+    sl[0u64].worn_dirty = false
+    let reg_snap: JetpackRegistry = std.mem.replace<JetpackRegistry>(mut sl[0u64].reg, registry_empty())
+    let cfg_snap: Config = sl[0u64].cfg
+    let h: CachedHashes = sl[0u64].hashes
+    sync_worn_jetpacks(mut sl[0u64].worn_cache, reg_snap, cfg_snap, h, force_worn)
+    sl[0u64].reg = move reg_snap
+
+    let pid: u32 = resolve_local_player_id()
+    if pid == 0u32 {
+        return
+    }
+
+    // Handle toggle/throttle keybinds when in-game with no screen open.
+    if !scr_open && !paused {
+        handle_client_keybinds(mut sl[0u64], pid)
+    }
+
+    // Sample held movement inputs (matches upstream `KeybindHandler.onClientTick`).
+    let bits: u8 = 0u8
+    if !scr_open && !paused {
+        let up: bool = if sl[0u64].ascend_unbound {
+            marrow.Input.action_down(marrow.ACTION_JUMP)
+        } else {
+            marrow.Input.keybind_down(h.kb_ascend)
+        }
+        let down: bool = if sl[0u64].descend_unbound {
+            marrow.Input.action_down(marrow.ACTION_SNEAK)
+        } else {
+            marrow.Input.keybind_down(h.kb_descend)
+        }
+        if up { bits = bits | IN_UP }
+        if down { bits = bits | IN_DOWN }
+        if marrow.Input.action_down(marrow.ACTION_FORWARD) { bits = bits | IN_FORWARD }
+        if marrow.Input.action_down(marrow.ACTION_BACK) { bits = bits | IN_BACKWARD }
+        if marrow.Input.action_down(marrow.ACTION_LEFT) { bits = bits | IN_LEFT }
+        if marrow.Input.action_down(marrow.ACTION_RIGHT) { bits = bits | IN_RIGHT }
+        if marrow.Input.action_down(marrow.ACTION_SPRINT) { bits = bits | IN_SPRINT }
+    }
+    if bits != sl[0u64].client_inputs {
+        sl[0u64].client_inputs = bits
+        send_c2s(h.chan_c2s, .UpdateInput { bits })
+    }
+
+    // Spawn client-only thruster flame & smoke particles while flying and unpaused.
+    if !paused && cfg_snap.jetpack_particles {
+        let pstat: i32 = marrow.Ui.client_option_int_get(marrow.CLIENT_OPT_PARTICLES) ?? marrow.PARTICLE_STATUS_ALL
+        if pstat != marrow.PARTICLE_STATUS_MINIMAL {
+            let tick: u64 = marrow.Core.tick()
+            let pe: Option<PlayerFlightEntry> = match find_player_entry(sl[0u64].players.view_of(), pid) {
+                .Some(i) => .Some(sl[0u64].players[i]),
+                .None => .None,
+            }
+            if find_equipped_jetpack(sl[0u64].reg, cfg_snap, h, pid, pe, tick) is .Some(eq) {
+                if marrow.WorldRead.player_vitals(pid) is .Some(vit) {
+                    let j: JetpackDef = match eq.reg_idx {
+                        .Some(ri) => jetpack_clone(sl[0u64].reg.items[ri]),
+                        .None => jetpack_clone(sl[0u64].reg.undefined),
+                    }
+                    let on_ground: bool = (vit.flags & marrow.PLAYER_FLAG_ON_GROUND) != 0u32
+                    let crouching: bool = (vit.flags & marrow.PLAYER_FLAG_SNEAKING) != 0u32
+                    let p_creative: bool = vit.game_mode == marrow.GAME_MODE_CREATIVE
+                    let p_spec: bool = vit.game_mode == marrow.GAME_MODE_SPECTATOR
+                    let e: i32 = clamp_energy(eq.state.energy, j.capacity, j.creative)
+                    if is_jetpack_flying(p_spec, p_creative, j.creative, eq.state.engine, eq.state.hover, e, on_ground, bits) {
+                        let (pos, yaw, _pitch): (marrow.Vec3d, f32, f32) = match marrow.WorldRead.player_pose(pid) {
+                            .Some(pp) => pp,
+                            .None => (marrow.WorldRead.player_pos(pid), 0.0f32, 0.0f32),
+                        }
+                        let vel: marrow.Vec3d = marrow.Vec3d { x: vit.vx, y: vit.vy, z: vit.vz }
+                        spawn_thruster_particles(mut sl[0u64].particle_rng, h, pos, vel, yaw, crouching, j.speed_side)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Client input hook: responsive Escape close for the native config screen.
+pub fn on_input() needs { marrow.Core, marrow.Ui, marrow.Input } {
+    let .Ready { lease } = marrow.state_try_claim<StateAnchor>() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    poll_escape_close(mut sl[0u64])
+}
+
+/// Client screen lifecycle hook: opens the native config screen on `SCREEN_EVENT_OPEN_CONFIG`.
+pub fn on_screen_lifecycle() needs { marrow.Core, marrow.Ui } {
+    let .Some(ev) = marrow.Ui.screen_event() else { return }
+    if ev.kind != marrow.SCREEN_EVENT_OPEN_CONFIG {
+        return
+    }
+    let target: str = marrow.Core.command_text()
+    let is_self: bool = target.is_empty()
+        || target == MOD_ID
+        || ev.target_mod_hash == prim.id_hash_full(MOD_ID)
+    if !is_self {
+        return
+    }
+    let .Some(lease) = claim_state() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    let flags: u32 = marrow.SCREEN_FLAG_ALLOW_OVER_MENU | marrow.SCREEN_FLAG_PAUSE | marrow.SCREEN_FLAG_MENU_BG
+    if marrow.Ui.open_local_screen_ex(CONFIG_SCREEN_ID, flags) {
+        let c: Config = sl[0u64].cfg
+        sl[0u64].cfg_return_parent = true
+        config_screen_begin(mut sl[0u64].cfg_screen, c)
+    }
+}
+
+/// Client HUD phase hook: renders the jetpack energy/status HUD in `HUD_PHASE_POST_HUD`
+/// (strictly behind `PauseScreen`, `ChatScreen`, and `DebugScreenOverlay`).
+pub fn on_hud_phase() needs { marrow.Core, marrow.Ui, marrow.WorldRead, marrow.Assets } {
+    let .Some(pctx) = marrow.Ui.hud_phase_context() else { return }
+    if pctx.phase != marrow.HUD_PHASE_POST_HUD || pctx.gui_width <= 0i32 || pctx.gui_height <= 0i32 {
+        return
+    }
+    let bar_flags: u32 = match marrow.Ui.hud_bars() {
+        .Some(b) => b.flags,
+        .None => 0u32,
+    }
+    let .Ready { lease } = marrow.state_try_claim<StateAnchor>() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    let cfg: Config = sl[0u64].cfg
+    if !hud_is_visible(cfg, bar_flags) {
+        return
+    }
+    let pid: u32 = resolve_local_player_id()
+    if pid == 0u32 {
+        return
+    }
+    let h: CachedHashes = sl[0u64].hashes
+    let tick: u64 = marrow.Core.tick()
+    let pe: Option<PlayerFlightEntry> = match find_player_entry(sl[0u64].players.view_of(), pid) {
+        .Some(i) => .Some(sl[0u64].players[i]),
+        .None => .None,
+    }
+    match find_equipped_jetpack(sl[0u64].reg, cfg, h, pid, pe, tick) {
+        .Some(eq) => {
+            let j: JetpackDef = match eq.reg_idx {
+                .Some(ri) => jetpack_clone(sl[0u64].reg.items[ri]),
+                .None => jetpack_clone(sl[0u64].reg.undefined),
+            }
+            render_jetpack_hud(mut sl[0u64].hud_anim, cfg, h, pctx.gui_width, pctx.gui_height, j, eq.state)
+        },
+        .None => hud_anim_hide(mut sl[0u64].hud_anim),
+    }
+}
+
+/// Client 2D screen hook: renders the native config screen strictly while `CONFIG_SCREEN_ID` is open.
+pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Assets, marrow.Save, marrow.Net } {
+    if !marrow.Ui.gui_screen_open() || marrow.Ui.gui_screen_id() != CONFIG_SCREEN_ID.to_u32() {
+        return
+    }
+    let .Ready { lease } = marrow.state_try_claim<StateAnchor>() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    if !sl[0u64].cfg_screen.open {
+        return
+    }
+    sl[0u64].cfg_screen.host_seen_open = true
+    match render_config_screen(mut sl[0u64].cfg_screen) {
+        .None => {},
+        .SaveAndClose => {
+            commit_config_draft(mut sl[0u64])
+            close_config_screen_ui(mut sl[0u64])
+        },
+        .Cancel => close_config_screen_ui(mut sl[0u64]),
+    }
+}
+
+/// Client tooltip hook: dynamic localized `Item.getName` and `JetpackItem.appendHoverText`.
+pub fn on_item_tooltip() needs { marrow.Core, marrow.Ui, marrow.WorldRead, marrow.Assets } {
+    let .Some(ctx) = marrow.Ui.tooltip_context() else { return }
+    if ctx.kind != marrow.TOOLTIP_KIND_LINES && ctx.kind != marrow.TOOLTIP_KIND_NAME {
+        return
+    }
+    let (h, cfg, kind, j_opt): (CachedHashes, Config, ParamItemKind, Option<JetpackDef>) =
+        match marrow.state_try_claim<StateAnchor>() {
+            .Ready { lease } => {
+                let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+                let hh: CachedHashes = sl[0u64].hashes
+                let .Some(k) = param_item_kind(hh, ctx.item_hash) else {
+                    marrow.state_release<StateAnchor>(move lease)
+                    return
+                }
+                let cc: Config = sl[0u64].cfg
+                let id_h: u64 = read_jetpack_id_hash(ctx.meta_id, hh)
+                let jd: JetpackDef = registry_get(sl[0u64].reg, id_h)
+                marrow.state_release<StateAnchor>(move lease)
+                (hh, cc, k, .Some(jd))
+            },
+            _ => {
+                let hh: CachedHashes = cached_hashes_new()
+                let .Some(k) = param_item_kind(hh, ctx.item_hash) else { return }
+                let id_h: u64 = read_jetpack_id_hash(ctx.meta_id, hh)
+                let rr: JetpackRegistry = registry_default()
+                (hh, config_default(), k, .Some(registry_get(rr, id_h)))
+            },
+        }
+    let .Some(j) = j_opt else { return }
+    if ctx.kind == marrow.TOOLTIP_KIND_NAME {
+        apply_dynamic_item_name(kind, j)
+        return
+    }
+    if !(kind is .Jetpack) {
+        return
+    }
+    let hide: bool = (ctx.flags & marrow.TOOLTIP_FLAG_HIDE_TOOLTIP) != 0u32
+    let creative: bool = (ctx.flags & marrow.TOOLTIP_FLAG_CREATIVE) != 0u32
+    if hide && !creative {
+        return
+    }
+    let js: JetpackState = read_jetpack_state(ctx.meta_id, h)
+    render_jetpack_tooltip_lines(cfg, ctx, j, js)
+}
+
+/// Client command hook: handles `/ironjetpacks config` and client-owned `/ironjetpacks set <key> <val>`.
+pub fn on_client_command() needs { marrow.Core, marrow.Ui, marrow.Save } {
+    let ev: marrow.CommandEvent = marrow.current_command_event()
+    match parse_ij_command(ev.text) {
+        .OpenConfig => {
+            marrow.Core.cancel_event()
+            let .Some(lease) = claim_state() else { return }
+            defer marrow.state_release<StateAnchor>(move lease)
+            let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+            if marrow.Ui.open_local_screen(CONFIG_SCREEN_ID) {
+                let c: Config = sl[0u64].cfg
+                sl[0u64].cfg_return_parent = false
+                config_screen_begin(mut sl[0u64].cfg_screen, c)
+                sl[0u64].pending_cfg_open_ticks = 0u8
+            } else {
+                sl[0u64].pending_cfg_open_ticks = 20u8
+            }
+        },
+        .Set { key, value } => {
+            if !is_client_config_key(key) {
+                return
+            }
+            marrow.Core.cancel_event()
+            let .Some(lease) = claim_state() else { return }
+            defer marrow.state_release<StateAnchor>(move lease)
+            let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+            if config_set_kv(mut sl[0u64].cfg, key, value) {
+                config_save_client(sl[0u64].cfg)
+                let _ = marrow.Ui.add_client_message("[Iron Jetpacks] Set $key = $value", marrow.CLIENT_MSG_SYSTEM)
+            } else {
+                let _ = marrow.Ui.add_client_message("[Iron Jetpacks] Invalid value '$value' for $key.", marrow.CLIENT_MSG_SYSTEM)
+            }
+        },
+        _ => {},
+    }
+}
+
+priv fn reply_cmd(sender_id: u32, msg: str) needs { marrow.Core, marrow.WorldWrite } {
+    if msg.is_empty() {
+        return
+    }
+    if sender_id != 0u32 {
+        let _ = marrow.WorldWrite.send_player_message(sender_id, marrow.MSG_KIND_SYSTEM, msg)
+    } else {
+        marrow.Core.log(.Info, msg)
+    }
+}
+
+/// Server command hook: evaluates `/ironjetpacks` subcommands with strict `perm_level >= 2` checks.
+pub fn on_command_exec() needs { marrow.Core, marrow.Save, marrow.WorldRead, marrow.WorldWrite, marrow.Data, marrow.Net } {
+    let ev: marrow.CommandEvent = marrow.current_command_event()
+    let cmd: ParsedCommand = parse_ij_command(ev.text)
+    if cmd is .Ignore {
+        return
+    }
+    marrow.Core.cancel_event()
+    let .Some(lease) = claim_state() else { return }
+    defer marrow.state_release<StateAnchor>(move lease)
+    let sl: [LiveState] = std.Box.view_of_mut<LiveState>(mut lease.value.inner)
+    let is_op: bool = ev.sender_id == 0u32 || ev.perm_level >= 2u8
+    let tick: u64 = marrow.Core.tick()
+
+    match cmd {
+        .Ignore => {},
+        .Help => reply_cmd(ev.sender_id, "[Iron Jetpacks] /ironjetpacks <help|config|list|get|set|give|charge|reload|reset>"),
+        .OpenConfig => {
+            if ev.sender_id != 0u32 {
+                let pkt: [u8; 2] = encode_s2c_open_config()
+                let _ = marrow.Net.send_player(ev.sender_id, sl[0u64].hashes.chan_s2c, pkt)
+            }
+        },
+        .List => reply_cmd(ev.sender_id, format_registry_list(sl[0u64].reg)),
+        .Get => reply_cmd(ev.sender_id, format_config_summary(sl[0u64].cfg)),
+        .Set { key, value } => {
+            if is_client_config_key(key) {
+                if (marrow.Core.host_caps_mask() & marrow.CALLER_CAP_UI) != 0u64 {
+                    if config_set_kv(mut sl[0u64].cfg, key, value) {
+                        sl[0u64].client_cfg_save_pending = true
+                        reply_cmd(ev.sender_id, "[Iron Jetpacks] Set $key = $value")
+                    } else {
+                        reply_cmd(ev.sender_id, "[Iron Jetpacks] Invalid value '$value' for $key.")
+                    }
+                } else {
+                    reply_cmd(ev.sender_id, "[Iron Jetpacks] '$key' is a client-only setting; run from the client.")
+                }
+                return
+            }
+            if !is_common_config_key(key) {
+                reply_cmd(ev.sender_id, "[Iron Jetpacks] Unknown config key '$key'.")
+                return
+            }
+            if !is_op {
+                reply_cmd(ev.sender_id, "[Iron Jetpacks] Permission level 2 required.")
+                return
+            }
+            let prev_acc: bool = sl[0u64].cfg.curios_integration
+            if config_set_kv(mut sl[0u64].cfg, key, value) {
+                config_save_common(sl[0u64].cfg)
+                if sl[0u64].cfg.curios_integration != prev_acc {
+                    sl[0u64].acc_spec_dirty = true
+                }
+                sl[0u64].worn_dirty = true
+                broadcast_common_cfg(sl[0u64])
+                reply_cmd(ev.sender_id, "[Iron Jetpacks] Set $key = $value")
+            } else {
+                reply_cmd(ev.sender_id, "[Iron Jetpacks] Invalid value '$value' for $key.")
+            }
+        },
+        .Give { name, kind, energy, has_energy } => {
+            if !is_op {
+                reply_cmd(ev.sender_id, "[Iron Jetpacks] Permission level 2 required.")
+                return
+            }
+            if ev.sender_id == 0u32 {
+                reply_cmd(0u32, "[Iron Jetpacks] /ironjetpacks give must be run by a player.")
+                return
+            }
+            let .Some(idx) = registry_find_by_name(sl[0u64].reg, name) else {
+                reply_cmd(ev.sender_id, "[Iron Jetpacks] Unknown jetpack '$name'.")
+                return
+            }
+            let j: JetpackDef = jetpack_clone(sl[0u64].reg.items[idx])
+            let mid_opt: Option<u32> = match kind {
+                .Jetpack => {
+                    let js: JetpackState = jetpack_state_default()
+                    js.id_hash = j.id_hash
+                    js.energy = if has_energy { clamp_energy(energy, j.capacity, j.creative) } else { 0i32 }
+                    write_jetpack_meta(0u32, j, js, sl[0u64].cfg.enchantable_jetpacks, true, false)
+                },
+                _ => write_component_meta(j, kind),
+            }
+            let .Some(mid) = mid_opt else {
+                reply_cmd(ev.sender_id, "[Iron Jetpacks] Failed to build item components for '$name'.")
+                return
+            }
+            let ih: u64 = param_item_hash(sl[0u64].hashes, kind)
+            if try_give_stack(ev.sender_id, ih, mid) {
+                let lbl: str = param_item_en_label(kind)
+                let dn: str = j.display_name.clone()
+                reply_cmd(ev.sender_id, "[Iron Jetpacks] Gave $dn $lbl.")
+            } else {
+                reply_cmd(ev.sender_id, "[Iron Jetpacks] Inventory full.")
+            }
+        },
+        .Charge { amount } => {
+            if !is_op {
+                reply_cmd(ev.sender_id, "[Iron Jetpacks] Permission level 2 required.")
+                return
+            }
+            if ev.sender_id == 0u32 {
+                reply_cmd(0u32, "[Iron Jetpacks] /ironjetpacks charge must be run by a player.")
+                return
+            }
+            let pe: Option<PlayerFlightEntry> = match find_player_entry(sl[0u64].players.view_of(), ev.sender_id) {
+                .Some(i) => .Some(sl[0u64].players[i]),
+                .None => .None,
+            }
+            if find_equipped_jetpack(sl[0u64].reg, sl[0u64].cfg, sl[0u64].hashes, ev.sender_id, pe, tick) is .Some(eq) {
+                let j: JetpackDef = match eq.reg_idx {
+                    .Some(i) => jetpack_clone(sl[0u64].reg.items[i]),
+                    .None => jetpack_clone(sl[0u64].reg.undefined),
+                }
+                let js: JetpackState = eq.state
+                let target: i32 = if amount < 0i32 { j.capacity } else { clamp_energy(amount, j.capacity, j.creative) }
+                js.energy = target
+                if write_jetpack_meta(eq.meta_id, j, js, sl[0u64].cfg.enchantable_jetpacks, true, false) is .Some(nmid) {
+                    if write_equipped_jetpack(mut sl[0u64], ev.sender_id, eq, nmid, tick) {
+                        reply_cmd(ev.sender_id, "[Iron Jetpacks] Charged equipped jetpack to $target FE.")
+                        return
+                    }
+                }
+                reply_cmd(ev.sender_id, "[Iron Jetpacks] Failed to update equipped jetpack.")
+                return
+            }
+            // Also allow charging the held main-hand jetpack.
+            let sel: u32 = marrow.WorldRead.player_selected_slot(ev.sender_id.to_u64())
+            if sel < 9u32 {
+                let sh: marrow.StackHandle = marrow.WorldRead.player_slot_get(ev.sender_id, sel.to_u16())
+                if !marrow.stack_handle_is_empty(sh) && sh.key.bits == sl[0u64].hashes.item_jetpack {
+                    let mid: u32 = stack_meta_id(sh)
+                    let js: JetpackState = read_jetpack_state(mid, sl[0u64].hashes)
+                    let j: JetpackDef = registry_get(sl[0u64].reg, js.id_hash)
+                    let target: i32 = if amount < 0i32 { j.capacity } else { clamp_energy(amount, j.capacity, j.creative) }
+                    js.energy = target
+                    if write_jetpack_meta(mid, j, js, sl[0u64].cfg.enchantable_jetpacks, true, false) is .Some(nmid) {
+                        if marrow.WorldWrite.set_player_slot(ev.sender_id, sel.to_u16(), make_stack_handle(sl[0u64].hashes.item_jetpack, 1u32, nmid)) {
+                            reply_cmd(ev.sender_id, "[Iron Jetpacks] Charged held jetpack to $target FE.")
+                            return
+                        }
+                    }
+                }
+            }
+            reply_cmd(ev.sender_id, "[Iron Jetpacks] No jetpack equipped or held.")
+        },
+        .Reload => {
+            if !is_op {
+                reply_cmd(ev.sender_id, "[Iron Jetpacks] Permission level 2 required.")
+                return
+            }
+            config_load_common(mut sl[0u64].cfg)
+            let (cnt, errs): (u32, u32) = reload_registry_now(mut sl[0u64])
+            sl[0u64].acc_spec_dirty = true
+            broadcast_common_cfg(sl[0u64])
+            broadcast_jetpacks(sl[0u64])
+            reply_cmd(ev.sender_id, "[Iron Jetpacks] Reloaded $cnt jetpack(s) ($errs error(s)).")
+        },
+        .Reset => {
+            if !is_op {
+                reply_cmd(ev.sender_id, "[Iron Jetpacks] Permission level 2 required.")
+                return
+            }
+            let def: Config = config_default()
+            let _ = config_apply_common_bits(mut sl[0u64].cfg, config_pack_common(def))
+            config_save_common(sl[0u64].cfg)
+            if (marrow.Core.host_caps_mask() & marrow.CALLER_CAP_UI) != 0u64 {
+                sl[0u64].cfg = def
+                sl[0u64].client_cfg_save_pending = true
+            }
+            sl[0u64].acc_spec_dirty = true
+            sl[0u64].worn_dirty = true
+            broadcast_common_cfg(sl[0u64])
+            reply_cmd(ev.sender_id, "[Iron Jetpacks] Reset config to defaults.")
+        },
+        .Error { message } => reply_cmd(ev.sender_id, message),
+    }
+}

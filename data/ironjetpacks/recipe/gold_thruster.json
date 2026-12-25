@@ -1,0 +1,32 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:gold_thruster",
+  "category": "misc",
+  "group": "ironjetpacks:thrusters",
+  "show_notification": false,
+  "pattern": [
+    "MCM",
+    "CEC",
+    "MFM"
+  ],
+  "key": {
+    "M": "#c:ingots/gold",
+    "C": "ironjetpacks:advanced_coil",
+    "E": "ironjetpacks:cell",
+    "F": "minecraft:furnace"
+  },
+  "result": {
+    "id": "ironjetpacks:thruster",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          16378713
+        ]
+      },
+      "minecraft:item_name": "Gold Thruster",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:gold"
+      }
+    }
+  }
+}

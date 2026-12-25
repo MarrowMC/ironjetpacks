@@ -1,0 +1,36 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:gold_jetpack",
+  "category": "equipment",
+  "group": "ironjetpacks:jetpacks",
+  "show_notification": false,
+  "pattern": [
+    "MCM",
+    "MJM",
+    "T T"
+  ],
+  "key": {
+    "M": "#c:ingots/gold",
+    "C": "ironjetpacks:capacitor",
+    "J": "ironjetpacks:jetpack",
+    "T": "ironjetpacks:thruster"
+  },
+  "result": {
+    "id": "ironjetpacks:jetpack",
+    "components": {
+      "minecraft:custom_model_data": {
+        "strings": [
+          "0"
+        ],
+        "colors": [
+          16378713
+        ]
+      },
+      "minecraft:item_name": "Gold Jetpack",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:gold"
+      },
+      "minecraft:unbreakable": {}
+    }
+  }
+}

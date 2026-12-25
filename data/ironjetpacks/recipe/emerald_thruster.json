@@ -1,0 +1,32 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:emerald_thruster",
+  "category": "misc",
+  "group": "ironjetpacks:thrusters",
+  "show_notification": false,
+  "pattern": [
+    "MCM",
+    "CEC",
+    "MFM"
+  ],
+  "key": {
+    "M": "#c:gems/emerald",
+    "C": "ironjetpacks:ultimate_coil",
+    "E": "ironjetpacks:cell",
+    "F": "minecraft:furnace"
+  },
+  "result": {
+    "id": "ironjetpacks:thruster",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          5101945
+        ]
+      },
+      "minecraft:item_name": "Emerald Thruster",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:emerald"
+      }
+    }
+  }
+}

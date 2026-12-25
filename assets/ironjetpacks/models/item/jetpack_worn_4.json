@@ -1,0 +1,1036 @@
+{
+  "textures": {
+    "jetpack": "ironjetpacks:item/worn_jetpack",
+    "overlay": "ironjetpacks:item/worn_jetpack_overlay",
+    "particle": "ironjetpacks:item/worn_jetpack"
+  },
+  "elements": [
+    {
+      "name": "belt",
+      "from": [
+        2.98,
+        2.98,
+        4.98
+      ],
+      "to": [
+        13.02,
+        17.02,
+        11.02
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            5,
+            5,
+            7,
+            8
+          ],
+          "texture": "#overlay"
+        },
+        "south": {
+          "uv": [
+            8,
+            5,
+            10,
+            8
+          ],
+          "texture": "#overlay"
+        },
+        "east": {
+          "uv": [
+            4,
+            5,
+            5,
+            8
+          ],
+          "texture": "#overlay"
+        },
+        "west": {
+          "uv": [
+            7,
+            5,
+            8,
+            8
+          ],
+          "texture": "#overlay"
+        }
+      }
+    },
+    {
+      "name": "middle",
+      "from": [
+        6,
+        8,
+        11.6
+      ],
+      "to": [
+        10,
+        11,
+        13.6
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            1.5,
+            14,
+            0.5,
+            14.75
+          ],
+          "texture": "#overlay"
+        },
+        "south": {
+          "uv": [
+            3,
+            14,
+            2,
+            14.75
+          ],
+          "texture": "#overlay"
+        },
+        "east": {
+          "uv": [
+            2,
+            14,
+            1.5,
+            14.75
+          ],
+          "texture": "#overlay"
+        },
+        "west": {
+          "uv": [
+            0.5,
+            14,
+            0,
+            14.75
+          ],
+          "texture": "#overlay"
+        },
+        "up": {
+          "uv": [
+            1.5,
+            13.5,
+            0.5,
+            14
+          ],
+          "texture": "#overlay"
+        },
+        "down": {
+          "uv": [
+            2.5,
+            14,
+            1.5,
+            13.5
+          ],
+          "texture": "#overlay"
+        }
+      }
+    },
+    {
+      "name": "left_canister",
+      "from": [
+        3.5,
+        7,
+        10.6
+      ],
+      "to": [
+        7.5,
+        14,
+        14.6
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            2,
+            9,
+            1,
+            10.75
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "south": {
+          "uv": [
+            4,
+            9,
+            3,
+            10.75
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "east": {
+          "uv": [
+            3,
+            9,
+            2,
+            10.75
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "west": {
+          "uv": [
+            1,
+            9,
+            0,
+            10.75
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "up": {
+          "uv": [
+            2,
+            8,
+            1,
+            9
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "down": {
+          "uv": [
+            3,
+            9,
+            2,
+            8
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        }
+      }
+    },
+    {
+      "name": "right_canister",
+      "from": [
+        8.5,
+        7,
+        10.6
+      ],
+      "to": [
+        12.5,
+        14,
+        14.6
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            6.25,
+            9,
+            5.25,
+            10.75
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "south": {
+          "uv": [
+            8.25,
+            9,
+            7.25,
+            10.75
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "east": {
+          "uv": [
+            7.25,
+            9,
+            6.25,
+            10.75
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "west": {
+          "uv": [
+            5.25,
+            9,
+            4.25,
+            10.75
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "up": {
+          "uv": [
+            6.25,
+            8,
+            5.25,
+            9
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "down": {
+          "uv": [
+            7.25,
+            9,
+            6.25,
+            8
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        }
+      }
+    },
+    {
+      "name": "left_tip_1",
+      "from": [
+        4,
+        14,
+        11.1
+      ],
+      "to": [
+        7,
+        16,
+        14.1
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            1.5,
+            12,
+            0.75,
+            12.5
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "south": {
+          "uv": [
+            3,
+            12,
+            2.25,
+            12.5
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "east": {
+          "uv": [
+            2.25,
+            12,
+            1.5,
+            12.5
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "west": {
+          "uv": [
+            0.75,
+            12,
+            0,
+            12.5
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "up": {
+          "uv": [
+            1.5,
+            11.25,
+            0.75,
+            12
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "down": {
+          "uv": [
+            2.25,
+            12,
+            1.5,
+            11.25
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        }
+      }
+    },
+    {
+      "name": "left_tip_2",
+      "from": [
+        4.5,
+        16,
+        11.6
+      ],
+      "to": [
+        6.5,
+        17,
+        13.6
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            1,
+            13,
+            0.5,
+            13.25
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "south": {
+          "uv": [
+            2,
+            13,
+            1.5,
+            13.25
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "east": {
+          "uv": [
+            1.5,
+            13,
+            1,
+            13.25
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "west": {
+          "uv": [
+            0.5,
+            13,
+            0,
+            13.25
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "up": {
+          "uv": [
+            1,
+            12.5,
+            0.5,
+            13
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "down": {
+          "uv": [
+            1.5,
+            13,
+            1,
+            12.5
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        }
+      }
+    },
+    {
+      "name": "right_tip_1",
+      "from": [
+        9,
+        14,
+        11.1
+      ],
+      "to": [
+        12,
+        16,
+        14.1
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            5.75,
+            12,
+            5,
+            12.5
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "south": {
+          "uv": [
+            7.25,
+            12,
+            6.5,
+            12.5
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "east": {
+          "uv": [
+            6.5,
+            12,
+            5.75,
+            12.5
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "west": {
+          "uv": [
+            5,
+            12,
+            4.25,
+            12.5
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "up": {
+          "uv": [
+            5.75,
+            11.25,
+            5,
+            12
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "down": {
+          "uv": [
+            6.5,
+            12,
+            5.75,
+            11.25
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        }
+      }
+    },
+    {
+      "name": "right_tip_2",
+      "from": [
+        9.5,
+        16,
+        11.6
+      ],
+      "to": [
+        11.5,
+        17,
+        13.6
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            5.25,
+            13,
+            4.75,
+            13.25
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "south": {
+          "uv": [
+            6.25,
+            13,
+            5.75,
+            13.25
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "east": {
+          "uv": [
+            5.75,
+            13,
+            5.25,
+            13.25
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "west": {
+          "uv": [
+            4.75,
+            13,
+            4.25,
+            13.25
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "up": {
+          "uv": [
+            5.25,
+            12.5,
+            4.75,
+            13
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "down": {
+          "uv": [
+            5.75,
+            13,
+            5.25,
+            12.5
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        }
+      }
+    },
+    {
+      "name": "left_exhaust_1",
+      "from": [
+        4,
+        6,
+        11.1
+      ],
+      "to": [
+        7,
+        7,
+        14.1
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            10.25,
+            8.75,
+            9.5,
+            9
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "south": {
+          "uv": [
+            11.75,
+            8.75,
+            11,
+            9
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "east": {
+          "uv": [
+            11,
+            8.75,
+            10.25,
+            9
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "west": {
+          "uv": [
+            9.5,
+            8.75,
+            8.75,
+            9
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "up": {
+          "uv": [
+            10.25,
+            8,
+            9.5,
+            8.75
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "down": {
+          "uv": [
+            11,
+            8.75,
+            10.25,
+            8
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        }
+      }
+    },
+    {
+      "name": "left_exhaust_2",
+      "from": [
+        3.5,
+        3,
+        10.6
+      ],
+      "to": [
+        7.5,
+        6,
+        14.6
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            10.75,
+            10.25,
+            9.75,
+            11
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "south": {
+          "uv": [
+            12.75,
+            10.25,
+            11.75,
+            11
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "east": {
+          "uv": [
+            11.75,
+            10.25,
+            10.75,
+            11
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "west": {
+          "uv": [
+            9.75,
+            10.25,
+            8.75,
+            11
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "up": {
+          "uv": [
+            10.75,
+            9.25,
+            9.75,
+            10.25
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "down": {
+          "uv": [
+            11.75,
+            10.25,
+            10.75,
+            9.25
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        }
+      }
+    },
+    {
+      "name": "right_exhaust_1",
+      "from": [
+        9,
+        6,
+        11.1
+      ],
+      "to": [
+        12,
+        7,
+        14.1
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            13.5,
+            8.75,
+            12.75,
+            9
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "south": {
+          "uv": [
+            15,
+            8.75,
+            14.25,
+            9
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "east": {
+          "uv": [
+            14.25,
+            8.75,
+            13.5,
+            9
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "west": {
+          "uv": [
+            12.75,
+            8.75,
+            12,
+            9
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "up": {
+          "uv": [
+            13.5,
+            8,
+            12.75,
+            8.75
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "down": {
+          "uv": [
+            14.25,
+            8.75,
+            13.5,
+            8
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        }
+      }
+    },
+    {
+      "name": "right_exhaust_2",
+      "from": [
+        8.5,
+        3,
+        10.6
+      ],
+      "to": [
+        12.5,
+        6,
+        14.6
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            10.75,
+            12.25,
+            9.75,
+            13
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "south": {
+          "uv": [
+            12.75,
+            12.25,
+            11.75,
+            13
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "east": {
+          "uv": [
+            11.75,
+            12.25,
+            10.75,
+            13
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "west": {
+          "uv": [
+            9.75,
+            12.25,
+            8.75,
+            13
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "up": {
+          "uv": [
+            10.75,
+            11.25,
+            9.75,
+            12.25
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        },
+        "down": {
+          "uv": [
+            11.75,
+            12.25,
+            10.75,
+            11.25
+          ],
+          "texture": "#jetpack",
+          "tintindex": 0
+        }
+      }
+    },
+    {
+      "name": "left_energy_bar_4",
+      "from": [
+        5,
+        8,
+        13.8
+      ],
+      "to": [
+        6,
+        13,
+        14.8
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            8.25,
+            14,
+            8.5,
+            15.25
+          ],
+          "texture": "#overlay"
+        },
+        "south": {
+          "uv": [
+            8.75,
+            14,
+            9,
+            15.25
+          ],
+          "texture": "#overlay"
+        },
+        "east": {
+          "uv": [
+            8,
+            14,
+            8.25,
+            15.25
+          ],
+          "texture": "#overlay"
+        },
+        "west": {
+          "uv": [
+            8.5,
+            14,
+            8.75,
+            15.25
+          ],
+          "texture": "#overlay"
+        },
+        "up": {
+          "uv": [
+            8.25,
+            13.75,
+            8.5,
+            14
+          ],
+          "texture": "#overlay"
+        },
+        "down": {
+          "uv": [
+            8.5,
+            14,
+            8.75,
+            13.75
+          ],
+          "texture": "#overlay"
+        }
+      }
+    },
+    {
+      "name": "right_energy_bar_4",
+      "from": [
+        10,
+        8,
+        13.8
+      ],
+      "to": [
+        11,
+        13,
+        14.8
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            8.25,
+            14,
+            8.5,
+            15.25
+          ],
+          "texture": "#overlay"
+        },
+        "south": {
+          "uv": [
+            8.75,
+            14,
+            9,
+            15.25
+          ],
+          "texture": "#overlay"
+        },
+        "east": {
+          "uv": [
+            8,
+            14,
+            8.25,
+            15.25
+          ],
+          "texture": "#overlay"
+        },
+        "west": {
+          "uv": [
+            8.5,
+            14,
+            8.75,
+            15.25
+          ],
+          "texture": "#overlay"
+        },
+        "up": {
+          "uv": [
+            8.25,
+            13.75,
+            8.5,
+            14
+          ],
+          "texture": "#overlay"
+        },
+        "down": {
+          "uv": [
+            8.5,
+            14,
+            8.75,
+            13.75
+          ],
+          "texture": "#overlay"
+        }
+      }
+    }
+  ],
+  "display": {
+    "head": {
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "translation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ]
+    }
+  }
+}

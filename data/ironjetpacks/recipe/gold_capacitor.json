@@ -1,0 +1,30 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:gold_capacitor",
+  "category": "misc",
+  "group": "ironjetpacks:capacitors",
+  "show_notification": false,
+  "pattern": [
+    "MEM",
+    "MEM",
+    "MEM"
+  ],
+  "key": {
+    "M": "#c:ingots/gold",
+    "E": "ironjetpacks:cell"
+  },
+  "result": {
+    "id": "ironjetpacks:capacitor",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          16378713
+        ]
+      },
+      "minecraft:item_name": "Gold Capacitor",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:gold"
+      }
+    }
+  }
+}

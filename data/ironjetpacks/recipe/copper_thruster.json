@@ -1,0 +1,32 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:copper_thruster",
+  "category": "misc",
+  "group": "ironjetpacks:thrusters",
+  "show_notification": false,
+  "pattern": [
+    "MCM",
+    "CEC",
+    "MFM"
+  ],
+  "key": {
+    "M": "minecraft:copper_ingot",
+    "C": "ironjetpacks:basic_coil",
+    "E": "ironjetpacks:cell",
+    "F": "minecraft:furnace"
+  },
+  "result": {
+    "id": "ironjetpacks:thruster",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          15630939
+        ]
+      },
+      "minecraft:item_name": "Copper Thruster",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:copper"
+      }
+    }
+  }
+}

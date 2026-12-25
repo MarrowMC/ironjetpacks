@@ -1,0 +1,220 @@
+namespace ironjetpacks
+
+// Dynamic 3x3 shaped crafting matcher matching upstream `DynamicRecipeManager`,
+// `JetpackComponentIngredient`, `JetpackTierIngredient`, and `JetpackUpgradeRecipe`
+// (`BlakeBr0/IronJetpacks` 26.1.2-9.0.4).
+
+/// Result of matching a 3x3 crafting grid against `JetpackRegistry`.
+@derive(Copy, Eq)
+pub struct CraftMatch {
+    /// Index into `JetpackRegistry.items`.
+    pub jetpack_idx: u64
+    /// Output item kind (`Cell`, `Thruster`, `Capacitor`, or `Jetpack`).
+    pub kind: ParamItemKind
+    /// `true` when upgrading an existing `tier - 1` jetpack in center slot `4`.
+    pub is_upgrade: bool
+    /// Center-slot jetpack `meta_id` to preserve components from when `is_upgrade` is `true`.
+    pub src_meta_id: u32
+}
+
+@budget(max_heap_allocs: 0)
+priv fn slot_empty(slots: [marrow.StackHandle], i: u64) -> bool {
+    marrow.stack_handle_is_empty(slots[i])
+}
+
+@budget(max_heap_allocs: 0)
+priv fn slot_item(slots: [marrow.StackHandle], i: u64, want: u64) -> bool {
+    let sh: marrow.StackHandle = slots[i]
+    !marrow.stack_handle_is_empty(sh) && sh.key.bits == want
+}
+
+priv fn slot_matches_material(slots: [marrow.StackHandle], i: u64, j: JetpackDef) -> bool needs { marrow.Data } {
+    let sh: marrow.StackHandle = slots[i]
+    if marrow.stack_handle_is_empty(sh) {
+        return false
+    }
+    match j.mat_kind {
+        .None => false,
+        .Item => sh.key.bits == j.mat_hash,
+        .Tag => marrow.Data.tag_has(j.mat_hash, sh.key),
+    }
+}
+
+priv fn slot_matches_redstone(slots: [marrow.StackHandle], i: u64, h: CachedHashes) -> bool needs { marrow.Data } {
+    let sh: marrow.StackHandle = slots[i]
+    !marrow.stack_handle_is_empty(sh) && marrow.Data.tag_has(h.tag_dusts_redstone, sh.key)
+}
+
+priv fn slot_matches_comp(
+    slots: [marrow.StackHandle],
+    i: u64,
+    want_item: u64,
+    want_jp_hash: u64,
+    h: CachedHashes,
+) -> bool needs { marrow.WorldRead } {
+    if !slot_item(slots, i, want_item) {
+        return false
+    }
+    let mid: u32 = stack_meta_id(slots[i])
+    read_jetpack_id_hash(mid, h) == want_jp_hash
+}
+
+/// Checks whether `slots` (3x3) matches `(j, kind)` according to `reg` and `cfg`.
+pub fn match_single_jetpack_recipe(
+    reg: JetpackRegistry,
+    j_idx: u64,
+    kind: ParamItemKind,
+    cfg: Config,
+    h: CachedHashes,
+    slots: [marrow.StackHandle],
+) -> Option<CraftMatch> needs { marrow.WorldRead, marrow.Data } {
+    if slots.len() != 9u64 || j_idx >= reg.items.len() {
+        return .None
+    }
+    let j: JetpackDef = jetpack_clone(reg.items[j_idx])
+    if j.disabled || (j.mat_kind is .None) {
+        return .None
+    }
+    let coil: u64 = registry_coil_for_tier(reg, h, j.tier)
+    match kind {
+        .Cell => {
+            // " R ", "MCM", " R "
+            if !cfg.recipe_cells { return .None }
+            if !slot_empty(slots, 0u64) || !slot_empty(slots, 2u64)
+                || !slot_empty(slots, 6u64) || !slot_empty(slots, 8u64)
+            {
+                return .None
+            }
+            if !slot_item(slots, 4u64, coil) { return .None }
+            if !slot_matches_redstone(slots, 1u64, h) || !slot_matches_redstone(slots, 7u64, h) {
+                return .None
+            }
+            if !slot_matches_material(slots, 3u64, j) || !slot_matches_material(slots, 5u64, j) {
+                return .None
+            }
+            .Some(CraftMatch { jetpack_idx: j_idx, kind: .Cell, is_upgrade: false, src_meta_id: 0u32 })
+        },
+        .Thruster => {
+            // "MCM", "CEC", "MFM"
+            if !cfg.recipe_thrusters { return .None }
+            if !slot_item(slots, 1u64, coil) || !slot_item(slots, 3u64, coil) || !slot_item(slots, 5u64, coil) {
+                return .None
+            }
+            if !slot_item(slots, 7u64, h.item_furnace) { return .None }
+            if !slot_matches_comp(slots, 4u64, h.item_cell, j.id_hash, h) { return .None }
+            if !slot_matches_material(slots, 0u64, j) || !slot_matches_material(slots, 2u64, j)
+                || !slot_matches_material(slots, 6u64, j) || !slot_matches_material(slots, 8u64, j)
+            {
+                return .None
+            }
+            .Some(CraftMatch { jetpack_idx: j_idx, kind: .Thruster, is_upgrade: false, src_meta_id: 0u32 })
+        },
+        .Capacitor => {
+            // "MEM", "MEM", "MEM"
+            if !cfg.recipe_capacitors { return .None }
+            if !slot_matches_comp(slots, 1u64, h.item_cell, j.id_hash, h)
+                || !slot_matches_comp(slots, 4u64, h.item_cell, j.id_hash, h)
+                || !slot_matches_comp(slots, 7u64, h.item_cell, j.id_hash, h)
+            {
+                return .None
+            }
+            if !slot_matches_material(slots, 0u64, j) || !slot_matches_material(slots, 2u64, j)
+                || !slot_matches_material(slots, 3u64, j) || !slot_matches_material(slots, 5u64, j)
+                || !slot_matches_material(slots, 6u64, j) || !slot_matches_material(slots, 8u64, j)
+            {
+                return .None
+            }
+            .Some(CraftMatch { jetpack_idx: j_idx, kind: .Capacitor, is_upgrade: false, src_meta_id: 0u32 })
+        },
+        .Jetpack => {
+            // Lowest tier: "MCM", "MSM", "T T"
+            // Higher tier: "MCM", "MJM", "T T" (J = any enabled jetpack of `j.tier - 1`)
+            if !cfg.recipe_jetpacks { return .None }
+            if !slot_empty(slots, 7u64) { return .None }
+            if !slot_matches_comp(slots, 1u64, h.item_capacitor, j.id_hash, h) { return .None }
+            if !slot_matches_comp(slots, 6u64, h.item_thruster, j.id_hash, h)
+                || !slot_matches_comp(slots, 8u64, h.item_thruster, j.id_hash, h)
+            {
+                return .None
+            }
+            if !slot_matches_material(slots, 0u64, j) || !slot_matches_material(slots, 2u64, j)
+                || !slot_matches_material(slots, 3u64, j) || !slot_matches_material(slots, 5u64, j)
+            {
+                return .None
+            }
+            if j.tier == reg.lowest_tier {
+                if !slot_item(slots, 4u64, h.item_strap) { return .None }
+                return .Some(CraftMatch { jetpack_idx: j_idx, kind: .Jetpack, is_upgrade: false, src_meta_id: 0u32 })
+            }
+            let prev_tier: i32 = j.tier - 1i32
+            if !registry_has_tier(reg, prev_tier) {
+                // Matches upstream `JetpackTierIngredient.test`: missing tier accepts empty center.
+                if !slot_empty(slots, 4u64) { return .None }
+                return .Some(CraftMatch { jetpack_idx: j_idx, kind: .Jetpack, is_upgrade: false, src_meta_id: 0u32 })
+            }
+            if !slot_item(slots, 4u64, h.item_jetpack) { return .None }
+            let src_mid: u32 = stack_meta_id(slots[4u64])
+            if src_mid == META_ID_INVALID { return .None }
+            let src_id: u64 = read_jetpack_id_hash(src_mid, h)
+            let .Some(src_idx) = registry_find_index(reg, src_id) else { return .None }
+            if reg.items[src_idx].tier != prev_tier {
+                return .None
+            }
+            .Some(CraftMatch { jetpack_idx: j_idx, kind: .Jetpack, is_upgrade: true, src_meta_id: src_mid })
+        },
+    }
+}
+
+priv fn named_recipe_hash(name: str, kind: ParamItemKind) -> u64 {
+    let suf: str = param_item_suffix(kind)
+    let id: str = "ironjetpacks:${name}_${suf}"
+    prim.id_hash_full(id)
+}
+
+/// Evaluates `on_craft_eval` for either one of the 28 static shaped-display recipes
+/// (`ironjetpacks:<name>_<kind>`) or `ironjetpacks:dynamic_jetpack` (modded metals
+/// and custom datapack JSON jetpacks).
+pub fn match_craft_recipe(
+    reg: JetpackRegistry,
+    cfg: Config,
+    h: CachedHashes,
+    recipe_hash: u64,
+    width: u8,
+    height: u8,
+    slots: [marrow.StackHandle],
+) -> Option<CraftMatch> needs { marrow.WorldRead, marrow.Data } {
+    if width != 3u8 || height != 3u8 || slots.len() != 9u64 {
+        return .None
+    }
+    let kinds: [ParamItemKind; 4] = [.Cell, .Thruster, .Capacitor, .Jetpack]
+    if recipe_hash == h.recipe_dynamic {
+        let i: u64 = 0u64
+        while i < reg.items.len() {
+            if !has_static_display_recipes(reg.items[i].name) {
+                let k: u64 = 0u64
+                while k < 4u64 {
+                    if match_single_jetpack_recipe(reg, i, kinds[k], cfg, h, slots) is .Some(m) {
+                        return .Some(m)
+                    }
+                    k += 1u64
+                }
+            }
+            i += 1u64
+        }
+        return .None
+    }
+    let i: u64 = 0u64
+    while i < reg.items.len() {
+        if has_static_display_recipes(reg.items[i].name) {
+            let k: u64 = 0u64
+            while k < 4u64 {
+                if recipe_hash == named_recipe_hash(reg.items[i].name, kinds[k]) {
+                    return match_single_jetpack_recipe(reg, i, kinds[k], cfg, h, slots)
+                }
+                k += 1u64
+            }
+        }
+        i += 1u64
+    }
+    .None
+}

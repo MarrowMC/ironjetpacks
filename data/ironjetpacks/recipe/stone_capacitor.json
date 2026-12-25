@@ -1,0 +1,30 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:stone_capacitor",
+  "category": "misc",
+  "group": "ironjetpacks:capacitors",
+  "show_notification": false,
+  "pattern": [
+    "MEM",
+    "MEM",
+    "MEM"
+  ],
+  "key": {
+    "M": "#c:stones",
+    "E": "ironjetpacks:cell"
+  },
+  "result": {
+    "id": "ironjetpacks:capacitor",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          8355711
+        ]
+      },
+      "minecraft:item_name": "Stone Capacitor",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:stone"
+      }
+    }
+  }
+}

@@ -1,0 +1,316 @@
+namespace ironjetpacks
+
+// Bounded, fail-closed C2S and S2C binary protocol matching upstream
+// `NetworkHandler` (6 C2S payloads + `SyncJetpacksPayload`), plus config sync
+// and per-player C2S rate limiting.
+
+/// Protocol version byte.
+pub const PROTO_VERSION: u8 = 1u8
+
+/// Maximum accepted C2S packet byte length.
+pub const MAX_C2S_BYTES: u64 = 32u64
+
+/// Maximum accepted S2C packet byte length (fits 256 `JetpackDef` entries cleanly).
+pub const MAX_S2C_BYTES: u64 = 65_000u64
+
+/// Maximum C2S packets accepted per player per server tick.
+pub const MAX_C2S_PER_TICK: u16 = 32u16
+
+priv const C2S_TOGGLE_ENGINE: u8 = 1u8
+priv const C2S_TOGGLE_HOVER: u8 = 2u8
+priv const C2S_TOGGLE_HUD: u8 = 3u8
+priv const C2S_INC_THROTTLE: u8 = 4u8
+priv const C2S_DEC_THROTTLE: u8 = 5u8
+priv const C2S_UPDATE_INPUT: u8 = 6u8
+priv const C2S_REQUEST_SYNC: u8 = 7u8
+priv const C2S_SET_COMMON_CFG: u8 = 8u8
+
+priv const S2C_SYNC_JETPACKS: u8 = 1u8
+priv const S2C_SYNC_COMMON_CFG: u8 = 2u8
+priv const S2C_OPEN_CONFIG: u8 = 3u8
+
+/// Typed client-to-server packet.
+@derive(Copy, Eq)
+pub enum C2sMsg {
+    /// Toggle equipped jetpack engine.
+    ToggleEngine
+    /// Toggle equipped jetpack hover mode.
+    ToggleHover
+    /// Toggle equipped jetpack per-item HUD flag.
+    ToggleHud
+    /// Increase equipped jetpack throttle by 10% (max 100%).
+    IncrementThrottle
+    /// Decrease equipped jetpack throttle by 10% (min 10%).
+    DecrementThrottle
+    /// Update held movement input bitmask (`IN_*`).
+    UpdateInput { pub bits: u8 }
+    /// Request a fresh `SyncJetpacks` + `SyncCommonConfig` from the server.
+    RequestSync
+    /// Request an operator-only (`perm_level >= 2`) common config update.
+    SetCommonConfig { pub bits: u8 }
+}
+
+/// Typed server-to-client packet.
+pub enum S2cMsg {
+    /// Full server-authoritative jetpack registry snapshot.
+    SyncJetpacks { pub items: Vec<JetpackDef> }
+    /// Packed 6-bit common config update.
+    SyncCommonConfig { pub bits: u8 }
+    /// Instruct the client to open the native config screen.
+    OpenConfig
+}
+
+/// Encodes a `C2sMsg` into a compact `Vec<u8>` (`2` or `3` bytes).
+pub fn encode_c2s(msg: C2sMsg) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(3u64)
+    b.push_byte(PROTO_VERSION)
+    match msg {
+        .ToggleEngine => b.push_byte(C2S_TOGGLE_ENGINE),
+        .ToggleHover => b.push_byte(C2S_TOGGLE_HOVER),
+        .ToggleHud => b.push_byte(C2S_TOGGLE_HUD),
+        .IncrementThrottle => b.push_byte(C2S_INC_THROTTLE),
+        .DecrementThrottle => b.push_byte(C2S_DEC_THROTTLE),
+        .UpdateInput { bits } => {
+            b.push_byte(C2S_UPDATE_INPUT)
+            b.push_byte(bits & IN_VALID_MASK)
+        },
+        .RequestSync => b.push_byte(C2S_REQUEST_SYNC),
+        .SetCommonConfig { bits } => {
+            b.push_byte(C2S_SET_COMMON_CFG)
+            b.push_byte(bits & 0x3Fu8)
+        },
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Decodes and strictly validates a `C2sMsg` (exact length, zero reserved bits).
+@budget(max_heap_allocs: 0)
+pub fn decode_c2s(raw: [u8]) -> Option<C2sMsg> {
+    if raw.len() < 2u64 || raw.len() > MAX_C2S_BYTES || raw[0u64] != PROTO_VERSION {
+        return .None
+    }
+    let op: u8 = raw[1u64]
+    if op == C2S_TOGGLE_ENGINE && raw.len() == 2u64 { return .Some(.ToggleEngine) }
+    if op == C2S_TOGGLE_HOVER && raw.len() == 2u64 { return .Some(.ToggleHover) }
+    if op == C2S_TOGGLE_HUD && raw.len() == 2u64 { return .Some(.ToggleHud) }
+    if op == C2S_INC_THROTTLE && raw.len() == 2u64 { return .Some(.IncrementThrottle) }
+    if op == C2S_DEC_THROTTLE && raw.len() == 2u64 { return .Some(.DecrementThrottle) }
+    if op == C2S_REQUEST_SYNC && raw.len() == 2u64 { return .Some(.RequestSync) }
+    if op == C2S_UPDATE_INPUT && raw.len() == 3u64 {
+        let bits: u8 = raw[2u64]
+        if (bits & (~IN_VALID_MASK)) != 0u8 { return .None }
+        return .Some(.UpdateInput { bits })
+    }
+    if op == C2S_SET_COMMON_CFG && raw.len() == 3u64 {
+        let bits: u8 = raw[2u64]
+        if (bits & 0xC0u8) != 0u8 { return .None }
+        return .Some(.SetCommonConfig { bits })
+    }
+    .None
+}
+
+priv fn push_len_str(mut b: std.bytes.Bytes, s: str) {
+    b.push_u16_le(s.len().to_u16())
+    b.push_str(s)
+}
+
+priv fn read_len_str(raw: [u8], mut pos: u64, max_len: u64) -> Option<str> {
+    if raw.len() - pos < 2u64 {
+        return .None
+    }
+    let n: u64 = wire.get_u16_le(raw, pos).to_u64()
+    pos += 2u64
+    if n > max_len || raw.len() - pos < n {
+        return .None
+    }
+    let .Ok { value: s } = (try std.text.from_utf8_slice(raw[pos..(pos + n)])) else {
+        return .None
+    }
+    pos += n
+    .Some(s)
+}
+
+/// Encodes `S2C_SYNC_COMMON_CFG`.
+pub fn encode_s2c_common_cfg(bits: u8) -> [u8; 3] {
+    [PROTO_VERSION, S2C_SYNC_COMMON_CFG, bits & 0x3Fu8]
+}
+
+/// Encodes `S2C_OPEN_CONFIG`.
+pub fn encode_s2c_open_config() -> [u8; 2] {
+    [PROTO_VERSION, S2C_OPEN_CONFIG]
+}
+
+/// Encodes `S2C_SYNC_JETPACKS` for `items` (returns `.None` if over `MAX_S2C_BYTES`).
+pub fn encode_s2c_sync_jetpacks(items: [JetpackDef]) -> Option<Vec<u8>> {
+    if items.len() > MAX_JETPACKS {
+        return .None
+    }
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4u64 + items.len() * 128u64)
+    b.push_byte(PROTO_VERSION)
+    b.push_byte(S2C_SYNC_JETPACKS)
+    b.push_u16_le(items.len().to_u16())
+    let i: u64 = 0u64
+    while i < items.len() {
+        let j: JetpackDef = jetpack_clone(items[i])
+        if j.name.len() > MAX_JETPACK_NAME_BYTES || j.crafting_material.len() > MAX_MATERIAL_BYTES {
+            return .None
+        }
+        push_len_str(mut b, j.name)
+        push_len_str(mut b, j.crafting_material)
+        let fl: u8 = (if j.disabled { 1u8 } else { 0u8 })
+            | (if j.creative { 2u8 } else { 0u8 })
+            | (if j.curios { 4u8 } else { 0u8 })
+        b.push_byte(fl)
+        b.push_byte(j.rarity)
+        b.push_u32_le(j.tier.to_u32())
+        b.push_u32_le(j.color_rgb & 0x00FF_FFFFu32)
+        b.push_u32_le(j.armor_points.to_u32())
+        b.push_u32_le(j.enchantability.to_u32())
+        b.push_u32_le(j.toughness.to_bits())
+        b.push_u32_le(j.knockback_resistance.to_bits())
+        b.push_u32_le(j.capacity.to_u32())
+        b.push_u32_le(j.usage.to_u32())
+        b.push_u64_le(j.speed_vert.to_bits())
+        b.push_u64_le(j.accel_vert.to_bits())
+        b.push_u64_le(j.speed_side.to_bits())
+        b.push_u64_le(j.speed_hover_ascend.to_bits())
+        b.push_u64_le(j.speed_hover_descend.to_bits())
+        b.push_u64_le(j.speed_hover_slow.to_bits())
+        b.push_u64_le(j.sprint_speed.to_bits())
+        b.push_u64_le(j.sprint_speed_vert.to_bits())
+        b.push_u64_le(j.sprint_fuel.to_bits())
+        if b.len() > MAX_S2C_BYTES {
+            return .None
+        }
+        i += 1u64
+    }
+    .Some(std.bytes.Bytes.into_vec(move b))
+}
+
+/// Decodes and strictly validates an `S2cMsg`.
+pub fn decode_s2c(raw: [u8]) -> Option<S2cMsg> {
+    if raw.len() < 2u64 || raw.len() > MAX_S2C_BYTES || raw[0u64] != PROTO_VERSION {
+        return .None
+    }
+    let op: u8 = raw[1u64]
+    if op == S2C_OPEN_CONFIG {
+        return if raw.len() == 2u64 { .Some(.OpenConfig) } else { .None }
+    }
+    if op == S2C_SYNC_COMMON_CFG {
+        if raw.len() != 3u64 || (raw[2u64] & 0xC0u8) != 0u8 {
+            return .None
+        }
+        return .Some(.SyncCommonConfig { bits: raw[2u64] })
+    }
+    if op != S2C_SYNC_JETPACKS || raw.len() < 4u64 {
+        return .None
+    }
+    let count: u64 = wire.get_u16_le(raw, 2u64).to_u64()
+    // Each record has at least 4 (2 len prefixes) + 2 + 32 + 72 = 110 bytes.
+    if count > MAX_JETPACKS || count > (raw.len() - 4u64) / 110u64 {
+        return .None
+    }
+    let pos: u64 = 4u64
+    let out: Vec<JetpackDef> = Vec.with_capacity<JetpackDef>(count)
+    let i: u64 = 0u64
+    while i < count {
+        let .Some(name) = read_len_str(raw, mut pos, MAX_JETPACK_NAME_BYTES) else { return .None }
+        if !is_valid_jetpack_name(name) { return .None }
+        let .Some(mat) = read_len_str(raw, mut pos, MAX_MATERIAL_BYTES) else { return .None }
+        if raw.len() - pos < 106u64 { return .None }
+        let fl: u8 = raw[pos]
+        let rarity: u8 = raw[pos + 1u64]
+        if (fl & 0xF8u8) != 0u8 || rarity > RARITY_EPIC { return .None }
+        pos += 2u64
+        let tier: i32 = wire.get_i32_le(raw, pos)
+        let color_rgb: u32 = wire.get_u32_le(raw, pos + 4u64)
+        let armor: i32 = wire.get_i32_le(raw, pos + 8u64)
+        let ench: i32 = wire.get_i32_le(raw, pos + 12u64)
+        let tough: f32 = wire.get_f32_le(raw, pos + 16u64)
+        let kb: f32 = wire.get_f32_le(raw, pos + 20u64)
+        let cap: i32 = wire.get_i32_le(raw, pos + 24u64)
+        let usage: i32 = wire.get_i32_le(raw, pos + 28u64)
+        pos += 32u64
+        let sv: f64 = std.f64.from_bits(wire.get_u64_le(raw, pos))
+        let av: f64 = std.f64.from_bits(wire.get_u64_le(raw, pos + 8u64))
+        let ss: f64 = std.f64.from_bits(wire.get_u64_le(raw, pos + 16u64))
+        let sha: f64 = std.f64.from_bits(wire.get_u64_le(raw, pos + 24u64))
+        let shd: f64 = std.f64.from_bits(wire.get_u64_le(raw, pos + 32u64))
+        let shs: f64 = std.f64.from_bits(wire.get_u64_le(raw, pos + 40u64))
+        let sps: f64 = std.f64.from_bits(wire.get_u64_le(raw, pos + 48u64))
+        let spv: f64 = std.f64.from_bits(wire.get_u64_le(raw, pos + 56u64))
+        let spf: f64 = std.f64.from_bits(wire.get_u64_le(raw, pos + 64u64))
+        pos += 72u64
+        if tier < -1i32 || tier > 1024i32 || cap < 0i32 || usage < 0i32 || armor < 0i32 || ench < 0i32 {
+            return .None
+        }
+        if !std.f32.is_finite(tough) || !std.f32.is_finite(kb)
+            || !std.f64.is_finite(sv) || !std.f64.is_finite(av) || !std.f64.is_finite(ss)
+            || !std.f64.is_finite(sha) || !std.f64.is_finite(shd) || !std.f64.is_finite(shs)
+            || !std.f64.is_finite(sps) || !std.f64.is_finite(spv) || !std.f64.is_finite(spf)
+        {
+            return .None
+        }
+        out.push(make_jetpack_def(
+            name, tier, color_rgb, armor, ench, mat,
+            (fl & 2u8) != 0u8, (fl & 1u8) != 0u8, rarity,
+            tough, kb, (fl & 4u8) != 0u8,
+            cap, usage, sv, av, ss, sha, shd, shs, sps, spv, spf,
+        ))
+        i += 1u64
+    }
+    if pos != raw.len() {
+        return .None
+    }
+    .Some(.SyncJetpacks { items: move out })
+}
+
+/// One per-player per-tick C2S rate-limit bucket.
+@derive(Copy, Eq)
+pub struct RateBucket {
+    /// Player entity ID.
+    pub player_id: u32
+    /// Tick of the active window.
+    pub tick: u64
+    /// Packets accepted during `tick`.
+    pub count: u16
+}
+
+/// Bounded per-player C2S packet rate limiter.
+pub struct RateLimiter {
+    /// Active buckets (capped at 512).
+    pub buckets: Vec<RateBucket>
+}
+
+/// Creates an empty `RateLimiter`.
+pub fn rate_limiter_new() -> RateLimiter {
+    RateLimiter { buckets: Vec.new<RateBucket>() }
+}
+
+/// Returns `true` if `player_id` is allowed to process one more C2S packet on `tick`.
+pub fn rate_limiter_allow(mut rl: RateLimiter, player_id: u32, tick: u64) -> bool {
+    if player_id == 0u32 {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < rl.buckets.len() {
+        if rl.buckets[i].player_id == player_id {
+            if rl.buckets[i].tick != tick {
+                rl.buckets[i].tick = tick
+                rl.buckets[i].count = 1u16
+                return true
+            }
+            if rl.buckets[i].count >= MAX_C2S_PER_TICK {
+                return false
+            }
+            rl.buckets[i].count += 1u16
+            return true
+        }
+        i += 1u64
+    }
+    if rl.buckets.len() >= 512u64 {
+        rl.buckets.clear()
+    }
+    rl.buckets.push(RateBucket { player_id, tick, count: 1u16 })
+    true
+}

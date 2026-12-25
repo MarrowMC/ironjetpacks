@@ -1,0 +1,31 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:emerald_cell",
+  "category": "misc",
+  "group": "ironjetpacks:cells",
+  "show_notification": false,
+  "pattern": [
+    " R ",
+    "MCM",
+    " R "
+  ],
+  "key": {
+    "M": "#c:gems/emerald",
+    "C": "ironjetpacks:ultimate_coil",
+    "R": "#c:dusts/redstone"
+  },
+  "result": {
+    "id": "ironjetpacks:cell",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          5101945
+        ]
+      },
+      "minecraft:item_name": "Emerald Energy Cell",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:emerald"
+      }
+    }
+  }
+}

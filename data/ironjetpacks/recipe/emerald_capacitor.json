@@ -1,0 +1,30 @@
+{
+  "type": "marrow:custom_crafting",
+  "id": "ironjetpacks:emerald_capacitor",
+  "category": "misc",
+  "group": "ironjetpacks:capacitors",
+  "show_notification": false,
+  "pattern": [
+    "MEM",
+    "MEM",
+    "MEM"
+  ],
+  "key": {
+    "M": "#c:gems/emerald",
+    "E": "ironjetpacks:cell"
+  },
+  "result": {
+    "id": "ironjetpacks:capacitor",
+    "components": {
+      "minecraft:custom_model_data": {
+        "colors": [
+          5101945
+        ]
+      },
+      "minecraft:item_name": "Emerald Capacitor",
+      "minecraft:custom_data": {
+        "ironjetpacks_id": "ironjetpacks:emerald"
+      }
+    }
+  }
+}

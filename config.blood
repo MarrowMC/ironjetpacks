@@ -1,0 +1,374 @@
+namespace ironjetpacks
+
+// Client and common configuration matching upstream `ModConfigs.java`
+// (`BlakeBr0/IronJetpacks` 26.1.2-9.0.4), persisted in `config/ironjetpacks.bcfg`
+// with all 9 client keys declared in `marrow.blood` `client_config`.
+
+/// Minimum HUD position preset (`0` = Top Left).
+pub const HUD_POS_MIN: u8 = 0u8
+
+/// Maximum HUD position preset (`5` = Bottom Right).
+pub const HUD_POS_MAX: u8 = 5u8
+
+/// Wire byte length of the serialized common-config bitmask (`1` byte).
+pub const COMMON_CFG_WIRE_BYTES: u64 = 1u64
+
+/// Complete Iron Jetpacks configuration (9 client options + 6 common options).
+@derive(Copy, Eq)
+pub struct Config {
+    /// Client: enable looping jetpack thruster sound.
+    pub jetpack_sounds: bool
+    /// Client: enable thruster flame and smoke particles.
+    pub jetpack_particles: bool
+    /// Client: enable Shift-held jetpack stat tooltips.
+    pub advanced_tooltips: bool
+    /// Client: enable the HUD energy/status overlay.
+    pub hud_enable: bool
+    /// Client: HUD anchor preset (`0`=TL, `1`=ML, `2`=BL, `3`=TR, `4`=MR, `5`=BR).
+    pub hud_position: u8
+    /// Client: HUD horizontal offset in logical GUI pixels.
+    pub hud_offset_x: i32
+    /// Client: HUD vertical offset in logical GUI pixels.
+    pub hud_offset_y: i32
+    /// Client: HUD slide animation speed per frame (`0.0..=1.0`, `1.0` is instant).
+    pub hud_animation_speed: f64
+    /// Client: keep HUD visible while `ChatScreen` is open.
+    pub hud_show_over_chat: bool
+    /// Common: attach `minecraft:enchantable` to jetpacks.
+    pub enchantable_jetpacks: bool
+    /// Common: enable `accessories` `back`-slot integration (upstream `curiosIntegration`).
+    pub curios_integration: bool
+    /// Common: enable default Energy Cell recipes.
+    pub recipe_cells: bool
+    /// Common: enable default Thruster recipes.
+    pub recipe_thrusters: bool
+    /// Common: enable default Capacitor recipes.
+    pub recipe_capacitors: bool
+    /// Common: enable default Jetpack and upgrade recipes.
+    pub recipe_jetpacks: bool
+}
+
+/// Returns upstream `ModConfigs` default values.
+@budget(max_heap_allocs: 0)
+pub fn config_default() -> Config {
+    Config {
+        jetpack_sounds: true
+        jetpack_particles: true
+        advanced_tooltips: true
+        hud_enable: true
+        hud_position: 1u8
+        hud_offset_x: 0i32
+        hud_offset_y: 0i32
+        hud_animation_speed: 0.1f64
+        hud_show_over_chat: false
+        enchantable_jetpacks: false
+        curios_integration: true
+        recipe_cells: true
+        recipe_thrusters: true
+        recipe_capacitors: true
+        recipe_jetpacks: true
+    }
+}
+
+/// Clamps `hud_position` into `0..=5`.
+@budget(max_heap_allocs: 0)
+pub fn clamp_hud_position(v: i64) -> u8 {
+    if v <= 0i64 {
+        0u8
+    } else if v >= 5i64 {
+        5u8
+    } else {
+        v.to_u8()
+    }
+}
+
+/// Clamps `hud_animation_speed` into `0.0..=1.0` (non-finite falls back to `0.1`).
+@budget(max_heap_allocs: 0)
+pub fn clamp_anim_speed(v: f64) -> f64 {
+    if !std.f64.is_finite(v) {
+        0.1f64
+    } else if v < 0.0f64 {
+        0.0f64
+    } else if v > 1.0f64 {
+        1.0f64
+    } else {
+        v
+    }
+}
+
+/// Clamps an `i64` into signed 32-bit range.
+@budget(max_heap_allocs: 0)
+pub fn clamp_to_i32(v: i64) -> i32 {
+    if v < -2147483648i64 {
+        -2147483648i32
+    } else if v > 2147483647i64 {
+        2147483647i32
+    } else {
+        v.to_i32()
+    }
+}
+
+/// Returns the short human label for HUD position preset `pos` (`0..=5`).
+@budget(max_heap_allocs: 0)
+pub fn hud_position_label(pos: u8) -> str {
+    match pos {
+        0u8 => "Top Left",
+        1u8 => "Middle Left",
+        2u8 => "Bottom Left",
+        3u8 => "Top Right",
+        4u8 => "Middle Right",
+        5u8 => "Bottom Right",
+        _ => "Middle Left",
+    }
+}
+
+/// Parses a boolean string (`true`/`1`/`on` or `false`/`0`/`off`).
+pub fn parse_bool_str(raw: str) -> Option<bool> {
+    let s: str = raw.trim()
+    if s == "true" || s == "1" || s == "on" || s == "yes" || s == "TRUE" {
+        .Some(true)
+    } else if s == "false" || s == "0" || s == "off" || s == "no" || s == "FALSE" {
+        .Some(false)
+    } else {
+        .None
+    }
+}
+
+/// Formats a boolean as `"true"` or `"false"`.
+@budget(max_heap_allocs: 0)
+pub fn bool_str(v: bool) -> str {
+    if v { "true" } else { "false" }
+}
+
+/// Returns `true` when `key` is one of the 9 player-owned client config keys.
+@budget(max_heap_allocs: 0)
+pub fn is_client_config_key(key: str) -> bool {
+    key == "jetpackSounds"
+        || key == "jetpackParticles"
+        || key == "advancedTooltips"
+        || key == "hud.enable"
+        || key == "hud.position"
+        || key == "hud.offsetX"
+        || key == "hud.offsetY"
+        || key == "hud.animationSpeed"
+        || key == "hud.showOverChat"
+}
+
+/// Returns `true` when `key` is one of the 6 server-authoritative common config keys.
+@budget(max_heap_allocs: 0)
+pub fn is_common_config_key(key: str) -> bool {
+    key == "enchantableJetpacks"
+        || key == "curiosIntegration"
+        || key == "recipe.cells"
+        || key == "recipe.thrusters"
+        || key == "recipe.capacitors"
+        || key == "recipe.jetpacks"
+}
+
+/// Applies one `(key, val)` update to `cfg`, returning `true` when valid.
+pub fn config_set_kv(mut cfg: Config, key: str, val: str) -> bool {
+    let v: str = val.trim()
+    if key == "jetpackSounds" {
+        let .Some(b) = parse_bool_str(v) else { return false }
+        cfg.jetpack_sounds = b
+        return true
+    }
+    if key == "jetpackParticles" {
+        let .Some(b) = parse_bool_str(v) else { return false }
+        cfg.jetpack_particles = b
+        return true
+    }
+    if key == "advancedTooltips" {
+        let .Some(b) = parse_bool_str(v) else { return false }
+        cfg.advanced_tooltips = b
+        return true
+    }
+    if key == "hud.enable" {
+        let .Some(b) = parse_bool_str(v) else { return false }
+        cfg.hud_enable = b
+        return true
+    }
+    if key == "hud.showOverChat" {
+        let .Some(b) = parse_bool_str(v) else { return false }
+        cfg.hud_show_over_chat = b
+        return true
+    }
+    if key == "hud.position" {
+        let no: Option<i64> = try std.num.parse_i64(v)
+        let .Some(n) = no else { return false }
+        if n < 0i64 || n > 5i64 { return false }
+        cfg.hud_position = n.to_u8()
+        return true
+    }
+    if key == "hud.offsetX" {
+        let no: Option<i64> = try std.num.parse_i64(v)
+        let .Some(n) = no else { return false }
+        cfg.hud_offset_x = clamp_to_i32(n)
+        return true
+    }
+    if key == "hud.offsetY" {
+        let no: Option<i64> = try std.num.parse_i64(v)
+        let .Some(n) = no else { return false }
+        cfg.hud_offset_y = clamp_to_i32(n)
+        return true
+    }
+    if key == "hud.animationSpeed" {
+        let .Ok { value: f } = (try std.num.parse_f64(v)) else { return false }
+        if !std.f64.is_finite(f) || f < 0.0f64 || f > 1.0f64 { return false }
+        cfg.hud_animation_speed = f
+        return true
+    }
+    if key == "enchantableJetpacks" {
+        let .Some(b) = parse_bool_str(v) else { return false }
+        cfg.enchantable_jetpacks = b
+        return true
+    }
+    if key == "curiosIntegration" {
+        let .Some(b) = parse_bool_str(v) else { return false }
+        cfg.curios_integration = b
+        return true
+    }
+    if key == "recipe.cells" {
+        let .Some(b) = parse_bool_str(v) else { return false }
+        cfg.recipe_cells = b
+        return true
+    }
+    if key == "recipe.thrusters" {
+        let .Some(b) = parse_bool_str(v) else { return false }
+        cfg.recipe_thrusters = b
+        return true
+    }
+    if key == "recipe.capacitors" {
+        let .Some(b) = parse_bool_str(v) else { return false }
+        cfg.recipe_capacitors = b
+        return true
+    }
+    if key == "recipe.jetpacks" {
+        let .Some(b) = parse_bool_str(v) else { return false }
+        cfg.recipe_jetpacks = b
+        return true
+    }
+    false
+}
+
+/// Formats `hud_animation_speed` cleanly to two decimal places (e.g. `"0.10"`).
+pub fn format_anim_speed(v: f64) -> str {
+    let c: f64 = clamp_anim_speed(v)
+    let hundredths: u64 = std.f64.floor(c * 100.0f64 + 0.5f64).to_u64()
+    let whole: u64 = hundredths / 100u64
+    let frac: u64 = hundredths % 100u64
+    if frac < 10u64 {
+        "$whole.0$frac"
+    } else {
+        "$whole.$frac"
+    }
+}
+
+priv fn load_cfg_bool(key: str, fallback: bool) -> bool needs { marrow.Save } {
+    let raw: str = marrow.Save.cfg_get(key, "")
+    if raw.trim().is_empty() {
+        return fallback
+    }
+    parse_bool_str(raw) ?? fallback
+}
+
+priv fn load_cfg_i64(key: str, fallback: i64) -> i64 needs { marrow.Save } {
+    let raw: str = marrow.Save.cfg_get(key, "").trim()
+    if raw.is_empty() {
+        return fallback
+    }
+    std.num.parse_i64(raw) ?? fallback
+}
+
+priv fn load_cfg_f64(key: str, fallback: f64) -> f64 needs { marrow.Save } {
+    let raw: str = marrow.Save.cfg_get(key, "").trim()
+    if raw.is_empty() {
+        return fallback
+    }
+    std.num.parse_f64(raw) ?? fallback
+}
+
+/// Loads the 9 player-owned client config keys onto `cfg` (call from shared/client hooks only).
+pub fn config_load_client(mut cfg: Config) needs { marrow.Save } {
+    cfg.jetpack_sounds = load_cfg_bool("jetpackSounds", cfg.jetpack_sounds)
+    cfg.jetpack_particles = load_cfg_bool("jetpackParticles", cfg.jetpack_particles)
+    cfg.advanced_tooltips = load_cfg_bool("advancedTooltips", cfg.advanced_tooltips)
+    cfg.hud_enable = load_cfg_bool("hud.enable", cfg.hud_enable)
+    cfg.hud_position = clamp_hud_position(load_cfg_i64("hud.position", cfg.hud_position.to_i64()))
+    cfg.hud_offset_x = clamp_to_i32(load_cfg_i64("hud.offsetX", cfg.hud_offset_x.to_i64()))
+    cfg.hud_offset_y = clamp_to_i32(load_cfg_i64("hud.offsetY", cfg.hud_offset_y.to_i64()))
+    cfg.hud_animation_speed = clamp_anim_speed(load_cfg_f64("hud.animationSpeed", cfg.hud_animation_speed))
+    cfg.hud_show_over_chat = load_cfg_bool("hud.showOverChat", cfg.hud_show_over_chat)
+}
+
+/// Loads the 6 server-authoritative common config keys onto `cfg` (safe on server hooks).
+pub fn config_load_common(mut cfg: Config) needs { marrow.Save } {
+    cfg.enchantable_jetpacks = load_cfg_bool("enchantableJetpacks", cfg.enchantable_jetpacks)
+    cfg.curios_integration = load_cfg_bool("curiosIntegration", cfg.curios_integration)
+    cfg.recipe_cells = load_cfg_bool("recipe.cells", cfg.recipe_cells)
+    cfg.recipe_thrusters = load_cfg_bool("recipe.thrusters", cfg.recipe_thrusters)
+    cfg.recipe_capacitors = load_cfg_bool("recipe.capacitors", cfg.recipe_capacitors)
+    cfg.recipe_jetpacks = load_cfg_bool("recipe.jetpacks", cfg.recipe_jetpacks)
+}
+
+/// Loads all 15 config options from `config/ironjetpacks.bcfg`.
+pub fn config_load_all() -> Config needs { marrow.Save } {
+    let cfg: Config = config_default()
+    config_load_client(mut cfg)
+    config_load_common(mut cfg)
+    cfg
+}
+
+/// Persists the 9 player-owned client config keys to `config/ironjetpacks.bcfg`.
+pub fn config_save_client(cfg: Config) needs { marrow.Save } {
+    marrow.Save.cfg_set("jetpackSounds", bool_str(cfg.jetpack_sounds))
+    marrow.Save.cfg_set("jetpackParticles", bool_str(cfg.jetpack_particles))
+    marrow.Save.cfg_set("advancedTooltips", bool_str(cfg.advanced_tooltips))
+    marrow.Save.cfg_set("hud.enable", bool_str(cfg.hud_enable))
+    let pos: u8 = cfg.hud_position
+    let ox: i32 = cfg.hud_offset_x
+    let oy: i32 = cfg.hud_offset_y
+    marrow.Save.cfg_set("hud.position", "$pos")
+    marrow.Save.cfg_set("hud.offsetX", "$ox")
+    marrow.Save.cfg_set("hud.offsetY", "$oy")
+    marrow.Save.cfg_set("hud.animationSpeed", format_anim_speed(cfg.hud_animation_speed))
+    marrow.Save.cfg_set("hud.showOverChat", bool_str(cfg.hud_show_over_chat))
+}
+
+/// Persists the 6 server-authoritative common config keys to `config/ironjetpacks.bcfg`.
+pub fn config_save_common(cfg: Config) needs { marrow.Save } {
+    marrow.Save.cfg_set("enchantableJetpacks", bool_str(cfg.enchantable_jetpacks))
+    marrow.Save.cfg_set("curiosIntegration", bool_str(cfg.curios_integration))
+    marrow.Save.cfg_set("recipe.cells", bool_str(cfg.recipe_cells))
+    marrow.Save.cfg_set("recipe.thrusters", bool_str(cfg.recipe_thrusters))
+    marrow.Save.cfg_set("recipe.capacitors", bool_str(cfg.recipe_capacitors))
+    marrow.Save.cfg_set("recipe.jetpacks", bool_str(cfg.recipe_jetpacks))
+}
+
+/// Packs the 6 common config booleans into one byte (`bits 0..5`).
+@budget(max_heap_allocs: 0)
+pub fn config_pack_common(cfg: Config) -> u8 {
+    let b: u8 = 0u8
+    if cfg.enchantable_jetpacks { b = b | 1u8 }
+    if cfg.curios_integration { b = b | 2u8 }
+    if cfg.recipe_cells { b = b | 4u8 }
+    if cfg.recipe_thrusters { b = b | 8u8 }
+    if cfg.recipe_capacitors { b = b | 16u8 }
+    if cfg.recipe_jetpacks { b = b | 32u8 }
+    b
+}
+
+/// Unpacks a common-config byte onto `cfg` (rejecting non-zero reserved bits `6..7`).
+@budget(max_heap_allocs: 0)
+pub fn config_apply_common_bits(mut cfg: Config, bits: u8) -> bool {
+    if (bits & 0xC0u8) != 0u8 {
+        return false
+    }
+    cfg.enchantable_jetpacks = (bits & 1u8) != 0u8
+    cfg.curios_integration = (bits & 2u8) != 0u8
+    cfg.recipe_cells = (bits & 4u8) != 0u8
+    cfg.recipe_thrusters = (bits & 8u8) != 0u8
+    cfg.recipe_capacitors = (bits & 16u8) != 0u8
+    cfg.recipe_jetpacks = (bits & 32u8) != 0u8
+    true
+}

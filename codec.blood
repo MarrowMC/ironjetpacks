@@ -1,0 +1,758 @@
+namespace ironjetpacks
+
+// Per-stack `MCP1` component codec for `ironjetpacks:jetpack`, `cell`, `thruster`,
+// and `capacitor`, canonical `marrow:energy` + `marrow:bar` helpers, vanilla
+// `DataComponentPatch` SNBT builders (tint, 3D worn energy-bar state, rarity,
+// item_name, unbreakable, attribute_modifiers, enchantable), and number formatting.
+
+/// Minimum throttle percentage reachable via `decrement_throttle` (upstream `0.1D`).
+pub const THROTTLE_MIN_STEP_PCT: u8 = 10u8
+
+/// Maximum throttle percentage (`1.0D`).
+pub const THROTTLE_MAX_PCT: u8 = 100u8
+
+/// Throttle increment/decrement step in percent (upstream `0.1D`).
+pub const THROTTLE_STEP_PCT: u8 = 10u8
+
+/// Decoded runtime state of a parameterized Iron Jetpacks stack.
+@derive(Copy, Eq)
+pub struct JetpackState {
+    /// `xxh64("ironjetpacks:<name>", 0)`, or `0` when absent/undefined.
+    pub id_hash: u64
+    /// Stored FE energy (single source of truth: canonical `marrow:energy`).
+    pub energy: i32
+    /// Engine enabled flag (default `false`).
+    pub engine: bool
+    /// Hover mode enabled flag (default `false`).
+    pub hover: bool
+    /// Per-jetpack HUD enabled flag (default `true`).
+    pub hud: bool
+    /// Throttle percentage in `0..=100` (default `100`).
+    pub throttle_pct: u8
+    /// `true` when `ironjetpacks:jetpack_id` was already present in `MCP1` (not only `custom_data`).
+    pub has_mcp1_id: bool
+    /// `true` when the stack carries non-empty `minecraft:enchantments`.
+    pub enchanted: bool
+}
+
+/// Returns the default `JetpackState` for an uninitialized stack.
+@budget(max_heap_allocs: 0)
+pub fn jetpack_state_default() -> JetpackState {
+    JetpackState {
+        id_hash: 0u64
+        energy: 0i32
+        engine: false
+        hover: false
+        hud: true
+        throttle_pct: 100u8
+        has_mcp1_id: false
+        enchanted: false
+    }
+}
+
+/// Converts `(item_hash, count, meta_id)` into a `marrow.StackHandle`.
+@budget(max_heap_allocs: 0)
+pub fn make_stack_handle(item_hash: u64, count: u32, meta_id: u32) -> marrow.StackHandle {
+    if item_hash == 0u64 || count == 0u32 {
+        return marrow.stack_handle_empty()
+    }
+    marrow.StackHandle {
+        key: resource.key_from_bits(item_hash)
+        amount: count.to_i64()
+        aux_val: meta_id.to_u64()
+    }
+}
+
+/// Extracts the 32-bit `meta_id` from `sh`.
+@budget(max_heap_allocs: 0)
+pub fn stack_meta_id(sh: marrow.StackHandle) -> u32 {
+    (sh.aux_val & 0xFFFF_FFFFu64).to_u32()
+}
+
+/// Clamps `energy` into `0..=capacity` (`0` when `creative` or `capacity <= 0`).
+@budget(max_heap_allocs: 0)
+pub fn clamp_energy(energy: i32, capacity: i32, creative: bool) -> i32 {
+    if creative || capacity <= 0i32 || energy <= 0i32 {
+        0i32
+    } else if energy > capacity {
+        capacity
+    } else {
+        energy
+    }
+}
+
+/// Converts a raw `f64` throttle (`0.0..=1.0`) into a rounded `0..=100` percentage.
+@budget(max_heap_allocs: 0)
+pub fn throttle_f64_to_pct(v: f64) -> u8 {
+    if !std.f64.is_finite(v) {
+        return 100u8
+    }
+    if v <= 0.0f64 {
+        return 0u8
+    }
+    if v >= 1.0f64 {
+        return 100u8
+    }
+    let r: u64 = std.f64.floor(v * 100.0f64 + 0.5f64).to_u64()
+    if r > 100u64 { 100u8 } else { r.to_u8() }
+}
+
+/// Increments throttle by 10%, clamped to `100%` (matches upstream `JetpackUtils.incrementThrottle`).
+@budget(max_heap_allocs: 0)
+pub fn increment_throttle_pct(pct: u8) -> u8 {
+    if pct >= THROTTLE_MAX_PCT - THROTTLE_STEP_PCT {
+        THROTTLE_MAX_PCT
+    } else {
+        pct + THROTTLE_STEP_PCT
+    }
+}
+
+/// Decrements throttle by 10%, clamped to `10%` (matches upstream `JetpackUtils.decrementThrottle`).
+@budget(max_heap_allocs: 0)
+pub fn decrement_throttle_pct(pct: u8) -> u8 {
+    if pct <= THROTTLE_MIN_STEP_PCT + THROTTLE_STEP_PCT {
+        THROTTLE_MIN_STEP_PCT
+    } else {
+        pct - THROTTLE_STEP_PCT
+    }
+}
+
+/// Computes the 0..=13 item durability-bar width (matches upstream `JetpackItem.getBarWidth`).
+@budget(max_heap_allocs: 0)
+pub fn energy_bar_width(energy: i32, capacity: i32) -> u8 {
+    if capacity <= 0i32 || energy <= 0i32 {
+        return 0u8
+    }
+    if energy >= capacity {
+        return 13u8
+    }
+    let missing: f64 = (capacity - energy).to_f64()
+    let w: f64 = 13.0f64 - missing * 13.0f64 / capacity.to_f64()
+    let r: i64 = std.f64.floor(w + 0.5f64).to_i64()
+    if r <= 0i64 {
+        0u8
+    } else if r >= 13i64 {
+        13u8
+    } else {
+        r.to_u8()
+    }
+}
+
+/// Computes 24-bit RGB `Mth.hsvToRgb(f / 3.0F, 1.0F, 1.0F)` for `f = energy / capacity`.
+@budget(max_heap_allocs: 0)
+pub fn energy_bar_rgb(energy: i32, capacity: i32) -> u32 {
+    if capacity <= 0i32 || energy <= 0i32 {
+        return 0x00FF_0000u32
+    }
+    if energy >= capacity {
+        return 0x0000_FF00u32
+    }
+    // `h * 6 = (f / 3) * 6 = 2 * f` in `[0, 2]`:
+    //   sector 0 (`[0, 1)`): R=1, G=t, B=0
+    //   sector 1 (`[1, 2]`): R=2-t, G=1, B=0
+    let t: f64 = (energy.to_f64() / capacity.to_f64()) * 2.0f64
+    let (rf, gf): (f64, f64) = if t <= 1.0f64 {
+        (1.0f64, t)
+    } else {
+        (2.0f64 - t, 1.0f64)
+    }
+    let r: u32 = std.f64.floor(rf * 255.0f64 + 0.5f64).to_u32() & 0xFFu32
+    let g: u32 = std.f64.floor(gf * 255.0f64 + 0.5f64).to_u32() & 0xFFu32
+    (r << 16u32) | (g << 8u32)
+}
+
+/// Computes the 3D worn-model energy-bar state `0..=5` (matches `JetpackClientItemExtensions`).
+@budget(max_heap_allocs: 0)
+pub fn energy_bar_state(energy: i32, capacity: i32, creative: bool) -> u8 {
+    if creative {
+        return 5u8
+    }
+    if capacity <= 0i32 || energy <= 0i32 {
+        return 0u8
+    }
+    let stored: f64 = energy.to_f64() / capacity.to_f64()
+    if stored > 0.8f64 {
+        5u8
+    } else if stored > 0.6f64 {
+        4u8
+    } else if stored > 0.4f64 {
+        3u8
+    } else if stored > 0.2f64 {
+        2u8
+    } else {
+        1u8
+    }
+}
+
+/// Computes the effective rarity ordinal when `enchanted` (matches `JetpackItem.initialize`).
+@budget(max_heap_allocs: 0)
+pub fn effective_rarity(base_rarity: u8, enchanted: bool) -> u8 {
+    if !enchanted {
+        return if base_rarity > RARITY_EPIC { RARITY_COMMON } else { base_rarity }
+    }
+    match base_rarity {
+        0u8 => RARITY_RARE,
+        1u8 => RARITY_RARE,
+        2u8 => RARITY_EPIC,
+        _ => RARITY_EPIC,
+    }
+}
+
+/// Returns the vanilla `DataComponents.RARITY` SNBT string name.
+@budget(max_heap_allocs: 0)
+pub fn rarity_snbt_name(r: u8) -> str {
+    match r {
+        1u8 => "uncommon",
+        2u8 => "rare",
+        3u8 => "epic",
+        _ => "common",
+    }
+}
+
+/// Returns the legacy `§` color code matching `Rarity.color()`.
+@budget(max_heap_allocs: 0)
+pub fn rarity_color_code(r: u8) -> str {
+    match r {
+        1u8 => "§e",
+        2u8 => "§b",
+        3u8 => "§d",
+        _ => "§f",
+    }
+}
+
+/// Formats a non-negative integer with ASCII comma thousands separators (e.g. `800,000`).
+pub fn format_number_commas(n: i32) -> str {
+    let v: u64 = if n <= 0i32 { 0u64 } else { n.to_u64() }
+    let digits: str = "$v"
+    let len: u64 = digits.len()
+    if len <= 3u64 {
+        return digits
+    }
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(len + len / 3u64)
+    let i: u64 = 0u64
+    while i < len {
+        if i > 0u64 && ((len - i) % 3u64) == 0u64 {
+            b.push_byte(',')
+        }
+        b.push_byte(digits.byte(i))
+        i += 1u64
+    }
+    b.to_str() ?? digits
+}
+
+/// Formats HUD fuel text (exact upstream `HudHandler.getFuelComponent`).
+pub fn format_hud_fuel(creative: bool, energy_in: i32, infinite_word: str) -> str {
+    if creative {
+        return "$infinite_word FE"
+    }
+    let energy: i32 = if energy_in < 0i32 { 0i32 } else { energy_in }
+    if energy >= 1_000_000_000i32 {
+        let big: i32 = energy / 1_000_000_000i32
+        let small: i32 = (energy - big * 1_000_000_000i32) / 100_000_000i32
+        if small != 0i32 { "$big.${small}G FE" } else { "${big}G FE" }
+    } else if energy >= 1_000_000i32 {
+        let big: i32 = energy / 1_000_000i32
+        let small: i32 = (energy - big * 1_000_000i32) / 100_000i32
+        if small != 0i32 { "$big.${small}M FE" } else { "${big}M FE" }
+    } else if energy >= 1_000i32 {
+        let k: i32 = energy / 1_000i32
+        "${k}k FE"
+    } else {
+        "$energy FE"
+    }
+}
+
+/// Formats a finite `f64` stat in compact Java-style decimal notation (1..=4 fractional digits).
+pub fn format_stat_f64(v: f64) -> str {
+    if !std.f64.is_finite(v) {
+        return "0.0"
+    }
+    let neg: bool = v < 0.0f64
+    let av: f64 = if neg { -v } else { v }
+    if av > 1_000_000_000.0f64 {
+        return "0.0"
+    }
+    let scaled: u64 = std.f64.floor(av * 10_000.0f64 + 0.5f64).to_u64()
+    let whole: u64 = scaled / 10_000u64
+    let frac: u64 = scaled % 10_000u64
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(16u64)
+    if neg && scaled > 0u64 {
+        b.push_byte('-')
+    }
+    b.push_u64(whole)
+    b.push_byte('.')
+    if frac == 0u64 {
+        b.push_byte('0')
+    } else {
+        let d0: u8 = ((frac / 1000u64) % 10u64).to_u8()
+        let d1: u8 = ((frac / 100u64) % 10u64).to_u8()
+        let d2: u8 = ((frac / 10u64) % 10u64).to_u8()
+        let d3: u8 = (frac % 10u64).to_u8()
+        let digits: [u8; 4] = [d0, d1, d2, d3]
+        let keep: u64 = 4u64
+        while keep > 1u64 && digits[keep - 1u64] == 0u8 {
+            keep -= 1u64
+        }
+        let i: u64 = 0u64
+        while i < keep {
+            b.push_byte('0' + digits[i])
+            i += 1u64
+        }
+    }
+    b.to_str() ?? "0.0"
+}
+
+@budget(max_heap_allocs: 0)
+priv fn read_u16_be(raw: [u8], pos: u64) -> u16 {
+    ((raw[pos].to_u16()) << 8u16) | raw[pos + 1u64].to_u16()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn read_i32_be(raw: [u8], pos: u64) -> i32 {
+    let u: u32 = (raw[pos].to_u32() << 24u32)
+        | (raw[pos + 1u64].to_u32() << 16u32)
+        | (raw[pos + 2u64].to_u32() << 8u32)
+        | raw[pos + 3u64].to_u32()
+    u.to_i32()
+}
+
+priv fn nbt_skip_payload(raw: [u8], mut pos: u64, tag: u8, depth: u32) -> bool {
+    if depth > 8u32 {
+        return false
+    }
+    let rem: u64 = raw.len() - pos
+    if tag == 1u8 {
+        if rem < 1u64 { return false }
+        pos += 1u64
+        return true
+    }
+    if tag == 2u8 {
+        if rem < 2u64 { return false }
+        pos += 2u64
+        return true
+    }
+    if tag == 3u8 || tag == 5u8 {
+        if rem < 4u64 { return false }
+        pos += 4u64
+        return true
+    }
+    if tag == 4u8 || tag == 6u8 {
+        if rem < 8u64 { return false }
+        pos += 8u64
+        return true
+    }
+    if tag == 7u8 {
+        if rem < 4u64 { return false }
+        let n: i32 = read_i32_be(raw, pos)
+        pos += 4u64
+        if n < 0i32 || raw.len() - pos < n.to_u64() { return false }
+        pos += n.to_u64()
+        return true
+    }
+    if tag == 8u8 {
+        if rem < 2u64 { return false }
+        let n: u64 = read_u16_be(raw, pos).to_u64()
+        pos += 2u64
+        if raw.len() - pos < n { return false }
+        pos += n
+        return true
+    }
+    if tag == 9u8 {
+        if rem < 5u64 { return false }
+        let et: u8 = raw[pos]
+        let n: i32 = read_i32_be(raw, pos + 1u64)
+        pos += 5u64
+        if n <= 0i32 { return true }
+        if et == 0u8 || n > 256i32 { return false }
+        let i: i32 = 0i32
+        while i < n {
+            if !nbt_skip_payload(raw, mut pos, et, depth + 1u32) { return false }
+            i += 1i32
+        }
+        return true
+    }
+    if tag == 10u8 {
+        let steps: u32 = 0u32
+        while pos < raw.len() && steps < 128u32 {
+            steps += 1u32
+            let ct: u8 = raw[pos]
+            pos += 1u64
+            if ct == 0u8 { return true }
+            if raw.len() - pos < 2u64 { return false }
+            let nl: u64 = read_u16_be(raw, pos).to_u64()
+            pos += 2u64
+            if raw.len() - pos < nl { return false }
+            pos += nl
+            if !nbt_skip_payload(raw, mut pos, ct, depth + 1u32) { return false }
+        }
+        return false
+    }
+    if tag == 11u8 {
+        if rem < 4u64 { return false }
+        let n: i32 = read_i32_be(raw, pos)
+        pos += 4u64
+        if n < 0i32 || (raw.len() - pos) / 4u64 < n.to_u64() { return false }
+        pos += n.to_u64() * 4u64
+        return true
+    }
+    if tag == 12u8 {
+        if rem < 4u64 { return false }
+        let n: i32 = read_i32_be(raw, pos)
+        pos += 4u64
+        if n < 0i32 || (raw.len() - pos) / 8u64 < n.to_u64() { return false }
+        pos += n.to_u64() * 8u64
+        return true
+    }
+    false
+}
+
+/// Extracts `xxh64` of the top-level `TAG_String` `"ironjetpacks_id"` from a named-root
+/// binary NBT `minecraft:custom_data` compound (used for recipe-book display stacks and `/give`).
+pub fn parse_custom_data_jetpack_id_hash(raw: [u8]) -> u64 {
+    if raw.len() < 4u64 || raw[0u64] != 10u8 {
+        return 0u64
+    }
+    let root_nl: u64 = read_u16_be(raw, 1u64).to_u64()
+    if raw.len() < 3u64 + root_nl {
+        return 0u64
+    }
+    let pos: u64 = 3u64 + root_nl
+    let steps: u32 = 0u32
+    while pos < raw.len() && steps < 64u32 {
+        steps += 1u32
+        let ct: u8 = raw[pos]
+        pos += 1u64
+        if ct == 0u8 {
+            return 0u64
+        }
+        if raw.len() - pos < 2u64 {
+            return 0u64
+        }
+        let nl: u64 = read_u16_be(raw, pos).to_u64()
+        pos += 2u64
+        if raw.len() - pos < nl {
+            return 0u64
+        }
+        let is_match: bool = ct == 8u8 && std.bytes.eq(raw[pos..(pos + nl)], CUSTOM_DATA_ID_TAG)
+        pos += nl
+        if is_match {
+            if raw.len() - pos < 2u64 {
+                return 0u64
+            }
+            let sl: u64 = read_u16_be(raw, pos).to_u64()
+            pos += 2u64
+            if sl == 0u64 || sl > 128u64 || raw.len() - pos < sl {
+                return 0u64
+            }
+            let .Ok { value: s } = (try std.text.from_utf8_slice(raw[pos..(pos + sl)])) else {
+                return 0u64
+            }
+            return prim.id_hash_full(s)
+        }
+        if !nbt_skip_payload(raw, mut pos, ct, 1u32) {
+            return 0u64
+        }
+    }
+    0u64
+}
+
+/// Reads `JetpackState` directly from `meta_id` via `WorldRead.component_read` (stack-buffered).
+pub fn read_jetpack_state(meta_id: u32, h: CachedHashes) -> JetpackState needs { marrow.WorldRead } {
+    let st: JetpackState = jetpack_state_default()
+    if meta_id == 0u32 || meta_id == META_ID_INVALID {
+        return st
+    }
+    let id_buf: [u8; 128] = [0u8; 128]
+    let id_n: i64 = marrow.WorldRead.component_read(meta_id, h.comp_id, mut id_buf)
+    if id_n > 0i64 && id_n <= 128i64 {
+        if (try std.text.from_utf8_slice(id_buf[0u64..id_n.to_u64()])) is .Ok { value: s } {
+            st.id_hash = prim.id_hash_full(s)
+            st.has_mcp1_id = true
+        }
+    } else {
+        let cd_buf: [u8; 512] = [0u8; 512]
+        let cd_n: i64 = marrow.WorldRead.component_read(meta_id, h.comp_custom_data, mut cd_buf)
+        if cd_n > 0i64 && cd_n <= 512i64 {
+            st.id_hash = parse_custom_data_jetpack_id_hash(cd_buf[0u64..cd_n.to_u64()])
+        }
+    }
+
+    let e_buf: [u8; 16] = [0u8; 16]
+    let e_n: i64 = marrow.WorldRead.component_read(meta_id, h.comp_energy, mut e_buf)
+    if e_n > 0i64 && e_n <= 16i64 {
+        if component.decode_energy_i64(e_buf[0u64..e_n.to_u64()]) is .Some(ev) {
+            st.energy = if ev <= 0i64 {
+                0i32
+            } else if ev > 2147483647i64 {
+                2147483647i32
+            } else {
+                ev.to_i32()
+            }
+        }
+    }
+
+    let b_buf: [u8; 8] = [0u8; 8]
+    let en_n: i64 = marrow.WorldRead.component_read(meta_id, h.comp_engine, mut b_buf)
+    if en_n > 0i64 && en_n <= 8i64 {
+        st.engine = component.decode_bool_payload(b_buf[0u64..en_n.to_u64()]) ?? false
+    }
+    let hv_n: i64 = marrow.WorldRead.component_read(meta_id, h.comp_hover, mut b_buf)
+    if hv_n > 0i64 && hv_n <= 8i64 {
+        st.hover = component.decode_bool_payload(b_buf[0u64..hv_n.to_u64()]) ?? false
+    }
+    let hd_n: i64 = marrow.WorldRead.component_read(meta_id, h.comp_hud, mut b_buf)
+    if hd_n > 0i64 && hd_n <= 8i64 {
+        st.hud = component.decode_bool_payload(b_buf[0u64..hd_n.to_u64()]) ?? true
+    }
+    let th_n: i64 = marrow.WorldRead.component_read(meta_id, h.comp_throttle, mut b_buf)
+    if th_n == 8i64 {
+        let bits: u64 = wire.get_u64_le(b_buf, 0u64)
+        st.throttle_pct = throttle_f64_to_pct(std.f64.from_bits(bits))
+    } else if th_n == 1i64 {
+        st.throttle_pct = if b_buf[0u64] > 100u8 { 100u8 } else { b_buf[0u64] }
+    }
+
+    let empty: [u8; 0] = []
+    let ench_n: i64 = marrow.WorldRead.component_read(meta_id, h.comp_enchantments, mut empty)
+    if ench_n > 4i64 {
+        st.enchanted = true
+    }
+    st
+}
+
+/// Reads only the `jetpack_id` hash from `meta_id` (fast path for crafting and component items).
+pub fn read_jetpack_id_hash(meta_id: u32, h: CachedHashes) -> u64 needs { marrow.WorldRead } {
+    if meta_id == 0u32 || meta_id == META_ID_INVALID {
+        return 0u64
+    }
+    let id_buf: [u8; 128] = [0u8; 128]
+    let id_n: i64 = marrow.WorldRead.component_read(meta_id, h.comp_id, mut id_buf)
+    if id_n > 0i64 && id_n <= 128i64 {
+        if (try std.text.from_utf8_slice(id_buf[0u64..id_n.to_u64()])) is .Ok { value: s } {
+            return prim.id_hash_full(s)
+        }
+    }
+    let cd_buf: [u8; 512] = [0u8; 512]
+    let cd_n: i64 = marrow.WorldRead.component_read(meta_id, h.comp_custom_data, mut cd_buf)
+    if cd_n > 0i64 && cd_n <= 512i64 {
+        return parse_custom_data_jetpack_id_hash(cd_buf[0u64..cd_n.to_u64()])
+    }
+    0u64
+}
+
+priv fn nbt_put_str_raw(mut b: std.bytes.Bytes, s: str) {
+    b.push_u16_be(s.len().to_u16())
+    b.push_str(s)
+}
+
+priv fn nbt_put_named_str(mut b: std.bytes.Bytes, name: str, val: str) {
+    b.push_byte(8u8) // TAG_String
+    nbt_put_str_raw(mut b, name)
+    nbt_put_str_raw(mut b, val)
+}
+
+priv fn nbt_put_named_f64(mut b: std.bytes.Bytes, name: str, val: f64) {
+    b.push_byte(6u8) // TAG_Double
+    nbt_put_str_raw(mut b, name)
+    b.push_u64_be(val.to_bits())
+}
+
+/// Encodes canonical `minecraft:custom_model_data` named-root NBT compound
+/// (`{colors: [rgb], strings: ["<bar_state>"]}` when `with_state`, else `{colors: [rgb]}`).
+pub fn encode_custom_model_data_nbt(color_rgb: u32, bar_state: u8, with_state: bool) -> Vec<u8> {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(48u64)
+    b.push_byte(10u8) // TAG_Compound (unnamed root for NbtIo.read)
+    b.push_u16_be(0u16)
+    // "colors" < "strings" (canonical sorted key order)
+    b.push_byte(9u8) // TAG_List
+    nbt_put_str_raw(mut b, "colors")
+    b.push_byte(3u8) // TAG_Int
+    b.push_u32_be(1u32)
+    b.push_u32_be(color_rgb & 0x00FF_FFFFu32)
+    if with_state {
+        let bs: u8 = if bar_state > 5u8 { 5u8 } else { bar_state }
+        b.push_byte(9u8) // TAG_List
+        nbt_put_str_raw(mut b, "strings")
+        b.push_byte(8u8) // TAG_String
+        b.push_u32_be(1u32)
+        b.push_u16_be(1u16)
+        b.push_byte('0' + bs)
+    }
+    b.push_byte(0u8) // TAG_End
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Encodes canonical `minecraft:rarity` `NbtIo.readAnyTag` `TAG_String` payload.
+pub fn encode_rarity_nbt(rarity: u8) -> Vec<u8> {
+    let name: str = rarity_snbt_name(rarity)
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(3u64 + name.len())
+    b.push_byte(8u8) // TAG_String
+    nbt_put_str_raw(mut b, name)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Encodes canonical `minecraft:enchantable` named-root NBT compound (`{value: v}`).
+pub fn encode_enchantable_nbt(value: i32) -> Vec<u8> {
+    let v: i32 = if value < 1i32 { 1i32 } else { value }
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(16u64)
+    b.push_byte(10u8)
+    b.push_u16_be(0u16)
+    b.push_byte(3u8) // TAG_Int
+    nbt_put_str_raw(mut b, "value")
+    b.push_u32_be(v.to_u32())
+    b.push_byte(0u8)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn nbt_put_attr_entry(mut b: std.bytes.Bytes, attr_type: str, amount: f64) {
+    // Sorted keys: amount, id, operation, slot, type.
+    nbt_put_named_f64(mut b, "amount", amount)
+    nbt_put_named_str(mut b, "id", ATTRIBUTE_MOD_ID)
+    nbt_put_named_str(mut b, "operation", "add_value")
+    nbt_put_named_str(mut b, "slot", "chest")
+    nbt_put_named_str(mut b, "type", attr_type)
+    b.push_byte(0u8) // TAG_End
+}
+
+/// Encodes canonical `minecraft:attribute_modifiers` `NbtIo.readAnyTag` `TAG_List<TAG_Compound>`
+/// matching upstream `Jetpack.createAttributeModifiers()` (26.1.2-9.0.4).
+pub fn encode_attribute_modifiers_nbt(j: JetpackDef) -> Vec<u8> {
+    let has_kb: bool = j.knockback_resistance > 0.0f32
+    let count: u32 = if has_kb { 3u32 } else { 2u32 }
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(320u64)
+    b.push_byte(9u8) // TAG_List (for NbtIo.readAnyTag)
+    b.push_byte(10u8) // TAG_Compound element type
+    b.push_u32_be(count)
+    nbt_put_attr_entry(mut b, "minecraft:armor", j.armor_points.to_f64())
+    nbt_put_attr_entry(mut b, "minecraft:armor_toughness", j.toughness.to_f64())
+    if has_kb {
+        nbt_put_attr_entry(mut b, "minecraft:knockback_resistance", j.knockback_resistance.to_f64())
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Builds the canonical `MCP1` overlay patch for a jetpack (custom components,
+/// `marrow:energy`, `marrow:bar`, and optionally vanilla display/armor components).
+/// Works identically with `WorldWrite.component_merge` and `Ui.component_intern_client`.
+pub fn encode_jetpack_mcp1_patch(
+    j: JetpackDef,
+    st: JetpackState,
+    enchantable_cfg: bool,
+    full_init: bool,
+    update_bar_bucket: bool,
+) -> Vec<u8> {
+    let p: component.ComponentPatch = component.ComponentPatch.new()
+    let id_bytes: Vec<u8> = std.bytes.of_str(j.id)
+    p.set_key(KEY_JETPACK_ID, id_bytes.view_of())
+    let en_b: [u8; 1] = [if st.engine { 1u8 } else { 0u8 }]
+    let hv_b: [u8; 1] = [if st.hover { 1u8 } else { 0u8 }]
+    let hd_b: [u8; 1] = [if st.hud { 1u8 } else { 0u8 }]
+    p.set_key(KEY_JETPACK_ENGINE, en_b)
+    p.set_key(KEY_JETPACK_HOVER, hv_b)
+    p.set_key(KEY_JETPACK_HUD, hd_b)
+    let tp: u8 = if st.throttle_pct > 100u8 { 100u8 } else { st.throttle_pct }
+    let tf: f64 = tp.to_f64() / 100.0f64
+    let th_b: [u8; 8] = [0u8; 8]
+    wire.put_u64_le(mut th_b, 0u64, tf.to_bits())
+    p.set_key(KEY_JETPACK_THROTTLE, th_b)
+
+    let e: i32 = clamp_energy(st.energy, j.capacity, j.creative)
+    let ep: Vec<u8> = component.encode_energy_i64(e.to_i64())
+    p.set_key(component.KEY_ENERGY, ep.view_of())
+
+    if j.creative {
+        p.remove_key(component.KEY_BAR)
+    } else {
+        let bar: [u8; 5] = component.encode_bar_payload(
+            energy_bar_width(e, j.capacity),
+            energy_bar_rgb(e, j.capacity),
+        )
+        p.set_key(component.KEY_BAR, bar)
+    }
+
+    let bs: u8 = energy_bar_state(e, j.capacity, j.creative)
+    if full_init || update_bar_bucket {
+        let cmd: Vec<u8> = encode_custom_model_data_nbt(j.color_rgb, bs, true)
+        p.set_key(component.KEY_CUSTOM_MODEL_DATA, cmd.view_of())
+    }
+    if full_init {
+        let rar: Vec<u8> = encode_rarity_nbt(effective_rarity(j.rarity, st.enchanted))
+        p.set_key("minecraft:rarity", rar.view_of())
+        let dn: str = j.display_name.clone()
+        let nm: str = "$dn Jetpack"
+        let nm_b: Vec<u8> = std.bytes.of_str(nm)
+        p.set_key(component.KEY_ITEM_NAME, nm_b.view_of())
+        let unb: Vec<u8> = component.encode_bool_payload(true)
+        p.set_key(component.KEY_UNBREAKABLE, unb.view_of())
+        let attrs: Vec<u8> = encode_attribute_modifiers_nbt(j)
+        p.set_key(component.KEY_ATTRIBUTE_MODIFIERS, attrs.view_of())
+        if enchantable_cfg && j.enchantability > 0i32 {
+            let enc: Vec<u8> = encode_enchantable_nbt(j.enchantability)
+            p.set_key("minecraft:enchantable", enc.view_of())
+        } else {
+            p.remove_key("minecraft:enchantable")
+        }
+    }
+    component.encode_patch(p)
+}
+
+/// Builds a minimal client-side `MCP1` patch carrying only `minecraft:custom_model_data`
+/// (and `minecraft:enchantment_glint_override` when `enchanted`) for 3D worn-model rendering.
+pub fn encode_worn_visual_mcp1(color_rgb: u32, bar_state: u8, enchanted: bool) -> Vec<u8> {
+    let p: component.ComponentPatch = component.ComponentPatch.new()
+    let cmd: Vec<u8> = encode_custom_model_data_nbt(color_rgb, bar_state, true)
+    p.set_key(component.KEY_CUSTOM_MODEL_DATA, cmd.view_of())
+    if enchanted {
+        // NbtIo.readAnyTag TAG_Byte(1) = true
+        let gl: [u8; 2] = [1u8, 1u8]
+        p.set_key("minecraft:enchantment_glint_override", gl)
+    }
+    component.encode_patch(p)
+}
+
+/// Builds the canonical `MCP1` patch for a `cell`, `thruster`, or `capacitor`.
+pub fn encode_component_mcp1_patch(j: JetpackDef, kind: ParamItemKind, enchanted: bool) -> Vec<u8> {
+    let p: component.ComponentPatch = component.ComponentPatch.new()
+    let id_bytes: Vec<u8> = std.bytes.of_str(j.id)
+    p.set_key(KEY_JETPACK_ID, id_bytes.view_of())
+    let cmd: Vec<u8> = encode_custom_model_data_nbt(j.color_rgb, 0u8, false)
+    p.set_key(component.KEY_CUSTOM_MODEL_DATA, cmd.view_of())
+    let rar: Vec<u8> = encode_rarity_nbt(effective_rarity(j.rarity, enchanted))
+    p.set_key("minecraft:rarity", rar.view_of())
+    let dn: str = j.display_name.clone()
+    let lbl: str = param_item_en_label(kind)
+    let nm: str = "$dn $lbl"
+    let nm_b: Vec<u8> = std.bytes.of_str(nm)
+    p.set_key(component.KEY_ITEM_NAME, nm_b.view_of())
+    component.encode_patch(p)
+}
+
+/// Writes a full or incremental `JetpackState` onto `base_meta_id` in one atomic
+/// `WorldWrite.component_merge`, preserving sibling vanilla components
+/// (`custom_name`, `enchantments`, `lore`, etc.).
+pub fn write_jetpack_meta(
+    base_meta_id: u32,
+    j: JetpackDef,
+    st: JetpackState,
+    enchantable_cfg: bool,
+    full_init: bool,
+    update_bar_bucket: bool,
+) -> Option<u32> needs { marrow.WorldWrite } {
+    let base: u32 = if base_meta_id == META_ID_INVALID { 0u32 } else { base_meta_id }
+    let overlay: Vec<u8> = encode_jetpack_mcp1_patch(j, st, enchantable_cfg, full_init, update_bar_bucket)
+    let mid: u32 = marrow.WorldWrite.component_merge(base, overlay.view_of())
+    if mid == META_ID_INVALID {
+        return .None
+    }
+    .Some(mid)
+}
+
+/// Interns a fresh `meta_id` for a `cell`, `thruster`, or `capacitor` of jetpack `j`.
+pub fn write_component_meta(j: JetpackDef, kind: ParamItemKind) -> Option<u32> needs { marrow.WorldWrite } {
+    let overlay: Vec<u8> = encode_component_mcp1_patch(j, kind, false)
+    let mid: u32 = marrow.WorldWrite.component_merge(0u32, overlay.view_of())
+    if mid == META_ID_INVALID {
+        return .None
+    }
+    .Some(mid)
+}

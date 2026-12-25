@@ -1,0 +1,201 @@
+namespace ironjetpacks
+
+// Jetpack HUD overlay rendered inside `HOOK_HUD_PHASE` (`HUD_PHASE_POST_HUD`),
+// strictly behind `PauseScreen`, `ChatScreen`, and `DebugScreenOverlay`,
+// matching upstream `HudHandler.java` (26.1.2-9.0.4).
+
+/// Source pixel width of one bar in `assets/ironjetpacks/textures/gui/hud.png` (128x128).
+pub const HUD_SRC_BAR_W: f32 = 14.0f32
+
+/// Source pixel height of one bar in `assets/ironjetpacks/textures/gui/hud.png` (128x128).
+pub const HUD_SRC_BAR_H: i32 = 78i32
+
+/// Drawn logical GUI width of the energy bar (`28 * 0.33 = 9.24` -> snapped `9`).
+pub const HUD_DST_BAR_W: i32 = 9i32
+
+/// Drawn logical GUI height of the energy bar (`156 * 0.33 = 51.48` -> snapped `52`).
+pub const HUD_DST_BAR_H: i32 = 52i32
+
+/// Slide-out horizontal travel in logical GUI pixels (matches upstream `progress * 70`).
+pub const HUD_SLIDE_PX: f64 = 70.0f64
+
+priv const HUD_GRAY_RGBA: u32 = 0xAAAA_AAFFu32
+
+/// Slide-in/out HUD animation state (`0.0` = fully shown, `1.0` = fully hidden).
+@derive(Copy, Eq)
+pub struct HudAnimState {
+    /// Current progress in `0.0..=1.0`.
+    pub progress: f64
+    /// Direction latch (`true` = sliding out).
+    pub was_hidden: bool
+}
+
+/// Returns the initial `HudAnimState` (shown, matching upstream `animationProgress = 0`).
+@budget(max_heap_allocs: 0)
+pub fn hud_anim_new() -> HudAnimState {
+    HudAnimState { progress: 0.0f64, was_hidden: false }
+}
+
+/// Advances `anim` for one rendered frame while a jetpack is equipped.
+@budget(max_heap_allocs: 0)
+pub fn hud_anim_step(mut anim: HudAnimState, enabled: bool, speed: f64) -> f64 {
+    if enabled && anim.progress > 0.0f64 {
+        anim.was_hidden = false
+    } else if !enabled && anim.progress < 1.0f64 {
+        anim.was_hidden = true
+    }
+    let sp: f64 = clamp_anim_speed(speed)
+    let delta: f64 = if anim.was_hidden { sp } else { -sp }
+    let next: f64 = anim.progress + delta
+    anim.progress = if next <= 0.0f64 {
+        0.0f64
+    } else if next >= 1.0f64 {
+        1.0f64
+    } else {
+        next
+    }
+    anim.progress
+}
+
+/// Resets `anim` to hidden when no jetpack is equipped (matches upstream `else` branch).
+@budget(max_heap_allocs: 0)
+pub fn hud_anim_hide(mut anim: HudAnimState) {
+    anim.was_hidden = true
+    anim.progress = 1.0f64
+}
+
+/// Resolved HUD anchor `(x, y, side)` where `side == 0` is left and `side == 1` is right.
+@derive(Copy, Eq)
+pub struct HudPos {
+    /// Anchor X in logical GUI pixels (after slide offset).
+    pub x: i32
+    /// Anchor Y in logical GUI pixels.
+    pub y: i32
+    /// `0` = left-aligned text to the right of bar, `1` = right-aligned text to the left of bar.
+    pub side: u8
+}
+
+/// Computes the HUD anchor for presets `0..=5` (matches upstream `HudHandler.getHudPos`).
+@budget(max_heap_allocs: 0)
+pub fn compute_hud_pos(
+    preset: u8,
+    gui_w: i32,
+    gui_h: i32,
+    off_x: i32,
+    off_y: i32,
+    progress: f64,
+) -> Option<HudPos> {
+    let (bx, by, side): (i64, i64, u8) = match preset {
+        0u8 => (10i64 + off_x.to_i64(), 30i64 + off_y.to_i64(), 0u8),
+        1u8 => (10i64 + off_x.to_i64(), (gui_h / 2i32).to_i64() + off_y.to_i64(), 0u8),
+        2u8 => (10i64 + off_x.to_i64(), (gui_h - 30i32).to_i64() + off_y.to_i64(), 0u8),
+        3u8 => ((gui_w - 8i32).to_i64() - off_x.to_i64(), 30i64 + off_y.to_i64(), 1u8),
+        4u8 => ((gui_w - 8i32).to_i64() - off_x.to_i64(), (gui_h / 2i32).to_i64() + off_y.to_i64(), 1u8),
+        5u8 => ((gui_w - 8i32).to_i64() - off_x.to_i64(), (gui_h - 30i32).to_i64() + off_y.to_i64(), 1u8),
+        _ => return .None,
+    }
+    let slide: i64 = std.f64.floor(progress * HUD_SLIDE_PX).to_i64()
+    let sx: i64 = if side == 0u8 { bx - slide } else { bx + slide }
+    .Some(HudPos { x: clamp_to_i32(sx), y: clamp_to_i32(by), side })
+}
+
+/// Computes whether the HUD should be visible given `cfg` and `HudBarsInfo.flags`.
+@budget(max_heap_allocs: 0)
+pub fn hud_is_visible(cfg: Config, bar_flags: u32) -> bool {
+    if !cfg.hud_enable {
+        return false
+    }
+    if (bar_flags & marrow.HUD_BAR_FLAG_HUD_HIDDEN) != 0u32 {
+        return false
+    }
+    if (bar_flags & marrow.HUD_BAR_FLAG_DEBUG_OPEN) != 0u32 {
+        return false
+    }
+    if !cfg.hud_show_over_chat && (bar_flags & marrow.HUD_BAR_FLAG_CHAT_OPEN) != 0u32 {
+        return false
+    }
+    true
+}
+
+/// Computes the scaled fill height in `0..=max_px` (overflow-safe, matches `getEnergyBarScaled`).
+@budget(max_heap_allocs: 0)
+pub fn hud_energy_scaled(creative: bool, energy: i32, capacity: i32, max_px: i32) -> i32 {
+    if creative {
+        return max_px
+    }
+    if capacity <= 0i32 || energy <= 0i32 || max_px <= 0i32 {
+        return 0i32
+    }
+    if energy >= capacity {
+        return max_px
+    }
+    let num: i64 = energy.to_i64() * max_px.to_i64()
+    let v: i64 = num / capacity.to_i64()
+    if v <= 0i64 { 0i32 } else if v >= max_px.to_i64() { max_px } else { v.to_i32() }
+}
+
+/// Draws the Iron Jetpacks HUD gauge and 4 status lines during `HUD_PHASE_POST_HUD`.
+pub fn render_jetpack_hud(
+    mut anim: HudAnimState,
+    cfg: Config,
+    h: CachedHashes,
+    gui_w: i32,
+    gui_h: i32,
+    j: JetpackDef,
+    st: JetpackState,
+) needs { marrow.Ui, marrow.Assets } {
+    let prog: f64 = hud_anim_step(mut anim, st.hud, cfg.hud_animation_speed)
+    if prog >= 1.0f64 {
+        return
+    }
+    let .Some(pos) = compute_hud_pos(cfg.hud_position, gui_w, gui_h, cfg.hud_offset_x, cfg.hud_offset_y, prog) else {
+        return
+    }
+
+    let bar_x: f32 = (pos.x - 6i32).to_f32()
+    let bar_y: f32 = (pos.y - 26i32).to_f32()
+    let empty_src: marrow.Rect = marrow.rect(0.0f32, 0.0f32, HUD_SRC_BAR_W, HUD_SRC_BAR_H.to_f32())
+    let empty_dst: marrow.Rect = marrow.rect(bar_x, bar_y, HUD_DST_BAR_W.to_f32(), HUD_DST_BAR_H.to_f32())
+    let _ = marrow.Ui.sprite(h.sprite_hud, empty_src, empty_dst, 0xFFFF_FFFFu32)
+
+    let e: i32 = clamp_energy(st.energy, j.capacity, j.creative)
+    let fill_src: i32 = hud_energy_scaled(j.creative, e, j.capacity, HUD_SRC_BAR_H)
+    let fill_dst: i32 = hud_energy_scaled(j.creative, e, j.capacity, HUD_DST_BAR_H)
+    if fill_src > 0i32 && fill_dst > 0i32 {
+        let sy: f32 = (HUD_SRC_BAR_H - fill_src).to_f32()
+        let dy: f32 = bar_y + (HUD_DST_BAR_H - fill_dst).to_f32()
+        let f_src: marrow.Rect = marrow.rect(HUD_SRC_BAR_W, sy, HUD_SRC_BAR_W, fill_src.to_f32())
+        let f_dst: marrow.Rect = marrow.rect(bar_x, dy, HUD_DST_BAR_W.to_f32(), fill_dst.to_f32())
+        let _ = marrow.Ui.sprite(h.sprite_hud, f_src, f_dst, 0xFFFF_FFFFu32)
+    }
+
+    let inf_w: str = i18n_get("tooltip.ironjetpacks.infinite", "Infinite")
+    let on_w: str = i18n_get("tooltip.ironjetpacks.on", "ON")
+    let off_w: str = i18n_get("tooltip.ironjetpacks.off", "OFF")
+
+    let fuel_raw: str = format_hud_fuel(j.creative, e, inf_w)
+    let fuel: str = "§7$fuel_raw"
+    let tp: u8 = if st.throttle_pct > 100u8 { 100u8 } else { st.throttle_pct }
+    let throttle: str = "§7T: $tp%"
+    let engine: str = if st.engine { "§7E: §a$on_w" } else { "§7E: §c$off_w" }
+    let hover: str = if st.hover { "§7H: §a$on_w" } else { "§7H: §c$off_w" }
+
+    let gflags: u8 = marrow.GLYPH_FLAG_SHADOW | marrow.GLYPH_FLAG_RICH
+    if pos.side == 1u8 {
+        let rx: f32 = (pos.x - 8i32).to_f32()
+        let wf: f32 = std.f32.floor(marrow.Ui.measure_text(fuel, 0u8, 1.0f32, gflags) + 0.5f32)
+        let wt: f32 = std.f32.floor(marrow.Ui.measure_text(throttle, 0u8, 1.0f32, gflags) + 0.5f32)
+        let we: f32 = std.f32.floor(marrow.Ui.measure_text(engine, 0u8, 1.0f32, gflags) + 0.5f32)
+        let wh: f32 = std.f32.floor(marrow.Ui.measure_text(hover, 0u8, 1.0f32, gflags) + 0.5f32)
+        marrow.Ui.glyph_run("ij.hud.fuel", fuel, rx - wf, (pos.y - 21i32).to_f32(), 0u8, 1.0f32, HUD_GRAY_RGBA, gflags)
+        marrow.Ui.glyph_run("ij.hud.thr", throttle, rx - wt, (pos.y - 6i32).to_f32(), 0u8, 1.0f32, HUD_GRAY_RGBA, gflags)
+        marrow.Ui.glyph_run("ij.hud.eng", engine, rx - we, (pos.y + 4i32).to_f32(), 0u8, 1.0f32, HUD_GRAY_RGBA, gflags)
+        marrow.Ui.glyph_run("ij.hud.hov", hover, rx - wh, (pos.y + 14i32).to_f32(), 0u8, 1.0f32, HUD_GRAY_RGBA, gflags)
+    } else {
+        let lx: f32 = (pos.x + 6i32).to_f32()
+        marrow.Ui.glyph_run("ij.hud.fuel", fuel, lx, (pos.y - 21i32).to_f32(), 0u8, 1.0f32, HUD_GRAY_RGBA, gflags)
+        marrow.Ui.glyph_run("ij.hud.thr", throttle, lx, (pos.y - 6i32).to_f32(), 0u8, 1.0f32, HUD_GRAY_RGBA, gflags)
+        marrow.Ui.glyph_run("ij.hud.eng", engine, lx, (pos.y + 4i32).to_f32(), 0u8, 1.0f32, HUD_GRAY_RGBA, gflags)
+        marrow.Ui.glyph_run("ij.hud.hov", hover, lx, (pos.y + 14i32).to_f32(), 0u8, 1.0f32, HUD_GRAY_RGBA, gflags)
+    }
+}
