@@ -4,7 +4,8 @@
 - **Upstream:** `BlakeBr0/IronJetpacks` (https://github.com/BlakeBr0/IronJetpacks)
 - **Upstream branch / version / SHA:** `26.1` / `26.1.2-9.0.4` ("Release 9.0.4") / `9afa24ab9e26da3648cb5484ce2b2bd02b374c01`
 - **Upstream license:** MIT (`LICENSE-UPSTREAM`, blob SHA `f2fd485628f196a4acf706e3167f91b08de34d5f`). Referenced credits: `BlakeBr0/Cucumber` (MIT), `Tomson124/SimplyJetpacks-2` (MIT, Tonius & Tomson124). Zero non-permissive nested assets.
-- **Target:** Standalone Marrow (`sdk: "^0.3.8"`, requires Marrow `v0.3.9+` / post-`v0.3.8` `4eb2cc77` PR #753, `SDK_SCHEMA_HASH = 0xD3C57E9CAAD9DFEF`, Blood `0.0.22`), unmodified vanilla Minecraft `26.4.1`.
+- **Target:** Standalone Marrow (`sdk: "^0.3.8"`, requires Marrow `v0.3.9+` / post-`v0.3.8` `4eb2cc77` PR #753, Blood `0.0.23`), unmodified vanilla Minecraft `26.4.1`.
+- **Verified snapshot:** `4eb2cc77` (PR #753, `SDK_SCHEMA_HASH = 0xD3C57E9CAAD9DFEF`).
 - **Current status:** **`SHIPPED`** (`v0.0.1` pre-release; all 5 prior core gaps `GAP-IJ-01`..`GAP-IJ-05` resolved in `MarrowMC/marrow` PR #753 and verified live on Minecraft `26.4.1`: `14/14` `marrow test`, `592/592` live E2E + `332/332` demo reel, silent OpenAL Soft wave audio proof).
 
 ## Summary
