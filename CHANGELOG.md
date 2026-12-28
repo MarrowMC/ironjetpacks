@@ -2,6 +2,15 @@
 
 All notable changes to `MarrowMC/ironjetpacks` are documented in this file.
 
+## 2026-12-28 v0.0.2
+
+### Highlights
+
+- Exhaust comes out of the jetpack on your back, also when you only turn your head. ([#6](https://github.com/MarrowMC/ironjetpacks/pull/6))
+- Requires Marrow `v0.3.17` or newer.
+
+**Full Changelog**: https://github.com/MarrowMC/ironjetpacks/compare/v0.0.1...v0.0.2
+
 ## 2026-12-25 v0.0.1
 
 ### Highlights
