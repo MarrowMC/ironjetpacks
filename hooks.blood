@@ -1034,7 +1034,16 @@ pub fn on_client_tick() needs {
                             let pstat: i32 = marrow.Ui.client_option_int_get(marrow.CLIENT_OPT_PARTICLES) ?? marrow.PARTICLE_STATUS_ALL
                             if pstat != marrow.PARTICLE_STATUS_MINIMAL {
                                 let vel: marrow.Vec3d = marrow.Vec3d { x: vit.vx, y: vit.vy, z: vit.vz }
-                                spawn_thruster_particles(mut sl[0u64].particle_rng, h, pos, vel, yaw, crouching, j.speed_side)
+                                let lp: ai.EntityId = marrow.WorldRead.local_player_entity()
+                                let body_yaw: f32 = if !ai.EntityId.is_null(lp) {
+                                    match marrow.WorldRead.entity_placement(lp, 1.0f32) {
+                                        .Some(ep) => ep.body_yaw,
+                                        .None => yaw,
+                                    }
+                                } else {
+                                    yaw
+                                }
+                                spawn_thruster_particles(mut sl[0u64].particle_rng, h, pos, vel, body_yaw, crouching, j.speed_side)
                             }
                         }
                         if cfg_snap.jetpack_sounds {
