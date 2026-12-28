@@ -214,7 +214,7 @@ pub fn sync_worn_jetpacks(
 }
 
 /// Spawns upstream-matched `minecraft:flame` and `minecraft:smoke` particles at both
-/// thruster nozzles (client-only, zero `.WorldWrite`).
+/// thruster nozzles oriented by torso `yaw_deg` (`body_yaw` / `yBodyRot`; client-only, zero `.WorldWrite`).
 pub fn spawn_thruster_particles(
     mut rng: u64,
     h: CachedHashes,

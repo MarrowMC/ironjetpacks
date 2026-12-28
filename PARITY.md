@@ -135,7 +135,7 @@
 | 63 | 3D `JetpackModel` (11 boxes + belt/buckle, `jetpack.png` tinted + `jetpack_overlay.png` untinted) | done | `models/item/jetpack_worn_0..5.json` via `Gpu.entity_attachments_set` (`ATTACH_BONE_BODY`, `DISPLAY_CTX_HEAD`) |
 | 64 | 6 energy-bar states (`0..5`, creative = `5`) + enchantment glint | done | Verified live (states 0, 1+glint, 3, 4, 5) |
 | 65 | Follows sneak/swim/crawl/riding and inventory/accessories paper-doll | done | Verified live (`05_f5_sneak_720p.png`, `28_acc_screen_720p.png`) |
-| 66 | Twin-nozzle `minecraft:flame` + `minecraft:smoke` particles (sneak offset, `speedSide` vel offset, paused & `MINIMAL` gated) | done | `Gpu.spawn_client_particle` (uses `player_pose` yaw; `yBodyRot` noted as optional minor field) |
+| 66 | Twin-nozzle `minecraft:flame` + `minecraft:smoke` particles (sneak offset, `speedSide` vel offset, paused & `MINIMAL` gated) | done | `Gpu.spawn_client_particle` oriented by `WorldRead.entity_placement(WorldRead.local_player_entity(), 1.0).body_yaw` (`yBodyRot`), falling back to `player_pose` yaw when unavailable |
 | 67 | `ironjetpacks:jetpack` `SoundEvent` + `sounds.json` + `jetpack.ogg` + subtitle | done | `TBL_SOUND`, verified live via `--audio-wav` (2.03s loop at `pos.y - 10`; `-91.0 dB` pre-flight, `-56.3 dB` mean / `-39.4 dB` peak over 40s flight, `-91.0 dB` post-stop) |
 | 68 | Looping/stoppable `JetpackSound` on remote multiplayer clients (respecting client-only `jetpackSounds`) | done | `Ui.play_client_sound_voice` in `on_client_tick` (`SOUND_SOURCE_PLAYERS`, `SOUND_LOOP \| SOUND_UPDATE`, throttle/sprint pitch & volume modulation, immediate `SOUND_STOP` on land/engine-off/empty-fuel/pause/disable/disconnect) |
 
@@ -188,7 +188,7 @@
 | # | Upstream Feature | Status | Notes |
 | --- | --- | --- | --- |
 | 93 | `ironjetpacks:none` & `minecraft:enchantable/chest_armor` item tags | done | `data/ironjetpacks/tags/item/none.json`, `data/minecraft/tags/item/enchantable/chest_armor.json` |
-| 94 | `accessories` `back` slot (`data/accessories/tags/item/back.json`, `accessories.api.v1` IPC, `can_equip_from_use`, `hide_default_render`, `jetpack.curios` filter, flight & energy drain) | done | Verified live with `MarrowMC/accessories` `v0.0.1` (`115/115`, `relaunch=true`, `y=122.13`, Elytra stop, persistence; minor cosmetic host resync filed as `MarrowMC/marrow#778`) |
+| 94 | `accessories` `back` slot (`data/accessories/tags/item/back.json`, `accessories.api.v1` IPC, `can_equip_from_use`, `hide_default_render`, `jetpack.curios` filter, flight & energy drain) | done | Verified live with `MarrowMC/accessories` `v0.0.1` (`115/115`, `relaunch=true`, `y=122.13`, Elytra stop, persistence; minor cosmetic host resync tracked in `MarrowMC/marrow#778`, now closed) |
 | 95 | Race-free per-tick `accessories` `back`-slot `meta_id` updates while `AccessoriesScreen` is open | done | Fixed in `MarrowMC/marrow` PR #753 (sync `component_intern`); temporary `skip_undrained` guard removed from `render.blood`; zero `MRHI_ICON_META` / `WEARABLE_META` warnings in live co-load (`28_acc_screen_720p.png`) |
 | 96 | `JeiCompat` (shaped recipe display in `MRCP2`) | done | All 5 static + 52 shaped `marrow:custom_crafting` recipes (plus `dynamic_jetpack`, `mrcp2=58`) compile with `display_key` and `include_c_tags: true` (320 `c:*` tags) |
 | 97 | `ControllableCompat` (NeoForge gamepad mod) | n/a | `Controllable` does not exist on Marrow |

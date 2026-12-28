@@ -385,3 +385,71 @@ test "simhost_flight_flags_prediction_and_client_voice_lifecycle" {
     }
     marrow.sim_close(move sim)
 }
+
+test "simhost_thruster_particles_use_body_yaw" {
+    let sim = marrow.sim_new()
+    let pos: marrow.Vec3d = marrow.Vec3d { x: 10.0f64, y: 70.0f64, z: -4.0f64 }
+    let peid: ai.EntityId = marrow.sim_add_player(sim, 1u32, 0i32, pos)
+    marrow.sim_set_player_name(sim, 1u32, "Alex")
+    let vit: marrow.PlayerVitals = marrow.player_vitals_empty()
+    vit.health = 20.0f32
+    vit.max_health = 20.0f32
+    vit.game_mode = marrow.GAME_MODE_SURVIVAL
+    vit.flags = 0u32
+    marrow.sim_set_player_vitals(sim, 1u32, .Some(vit))
+    marrow.sim_set_paused(sim, false)
+    marrow.sim_set_client_opt_particles(sim, marrow.PARTICLE_STATUS_ALL)
+
+    // Head yaw stays 0.0 (from player_pose), while torso body_yaw (yBodyRot) is 90.0.
+    marrow.sim_set_local_player_entity(sim, peid)
+    marrow.sim_set_entity_placement(sim, peid, .Some(marrow.EntityPlacement {
+        dim: 0i32,
+        pos: [pos.x, pos.y, pos.z],
+        yaw: 0.0f32,
+        pitch: 0.0f32,
+        body_yaw: 90.0f32,
+    }))
+
+    let h: CachedHashes = cached_hashes_new()
+    let reg: JetpackRegistry = registry_default()
+    let dia: JetpackDef = registry_get(reg, prim.id_hash_full("ironjetpacks:diamond"))
+    let zero: marrow.Vec3d = marrow.Vec3d { x: 0.0f64, y: 0.0f64, z: 0.0f64 }
+    let (exp_l90, exp_r90): (marrow.Vec3d, marrow.Vec3d) = compute_nozzle_positions(pos, zero, 90.0f32, false, dia.speed_side)
+    let (exp_l0, exp_r0): (marrow.Vec3d, marrow.Vec3d) = compute_nozzle_positions(pos, zero, 0.0f32, false, dia.speed_side)
+    assert std.f64.abs(exp_l90.x - exp_l0.x) > 0.05f64 || std.f64.abs(exp_l90.z - exp_l0.z) > 0.05f64
+
+    provide { marrow.SimHost(sim) } {
+        on_init()
+        on_world_load()
+
+        let js: JetpackState = JetpackState {
+            id_hash: dia.id_hash, energy: 15_000_000i32, engine: true, hover: true, hud: true,
+            throttle_pct: 100u8, has_mcp1_id: true, enchanted: false,
+        }
+        let mid: u32 = write_jetpack_meta(0u32, dia, js, false, true, false) ?? META_ID_INVALID
+        assert mid != META_ID_INVALID
+        assert marrow.WorldWrite.set_player_slot(1u32, SLOT_CHESTPLATE, make_stack_handle(h.item_jetpack, 1u32, mid))
+
+        on_client_tick()
+        let ps: Vec<marrow.SimClientParticle> = marrow.sim_spawned_client_particles(sim)
+        assert ps.len() == 4u64
+        // [0] flame left, [1] smoke left, [2] flame right, [3] smoke right.
+        assert std.f64.abs(ps[0u64].pos.x - exp_l90.x) < 1.0e-6f64
+        assert std.f64.abs(ps[0u64].pos.z - exp_l90.z) < 1.0e-6f64
+        assert std.f64.abs(ps[2u64].pos.x - exp_r90.x) < 1.0e-6f64
+        assert std.f64.abs(ps[2u64].pos.z - exp_r90.z) < 1.0e-6f64
+
+        // When local_player_entity is unavailable, fall back to player_pose yaw (0.0).
+        marrow.sim_set_local_player_entity(sim, ai.ENTITY_NULL)
+        on_client_tick()
+        let ps2: Vec<marrow.SimClientParticle> = marrow.sim_spawned_client_particles(sim)
+        assert ps2.len() == 8u64
+        assert std.f64.abs(ps2[4u64].pos.x - exp_l0.x) < 1.0e-6f64
+        assert std.f64.abs(ps2[4u64].pos.z - exp_l0.z) < 1.0e-6f64
+        assert std.f64.abs(ps2[6u64].pos.x - exp_r0.x) < 1.0e-6f64
+        assert std.f64.abs(ps2[6u64].pos.z - exp_r0.z) < 1.0e-6f64
+
+        on_shutdown()
+    }
+    marrow.sim_close(move sim)
+}

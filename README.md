@@ -47,8 +47,8 @@ An **unofficial, clean-room Marrow port** of [BlakeBr0/IronJetpacks](https://git
 
 ## Known Notes
 
-- **Right-click equip with `accessories` (`MarrowMC/marrow#778`):** When right-clicking a jetpack to equip it into `accessories` `back/0` while wearing a vanilla chestplate, the server keeps the chestplate and full armor rating, but the local player model may briefly hide the chestplate layer until the chest slot updates or the world reloads.
-- **Custom datapack jetpacks:** Arbitrary custom JSON jetpacks under `data/<ns>/ironjetpacks/jetpacks/*.json` are craftable immediately through `ironjetpacks:dynamic_jetpack`; add a matching `marrow:custom_crafting` JSON with `display_key` in the same datapack if you also want a vanilla recipe-book entry.
+- **Right-click equip with `accessories` (`MarrowMC/marrow#778`, closed):** On older Marrow builds, right-clicking a jetpack to equip it into `accessories` `back/0` while wearing a vanilla chestplate kept the chestplate and full armor rating on the server, while briefly hiding the local chestplate layer until the chest slot updated or the world reloaded. The host fix is tracked as closed in `MarrowMC/marrow#778`.
+- **Custom datapack jetpacks:** Instead of upstream's `config/ironjetpacks/jetpacks/*.json`, Marrow loads stacked custom jetpack JSONs from `data/<ns>/ironjetpacks/jetpacks/*.json` (reloaded via `/reload` or `/ironjetpacks reload`). They are craftable immediately through `ironjetpacks:dynamic_jetpack`; add a matching `marrow:custom_crafting` JSON with `display_key` under `data/<ns>/recipe/*.json` (see `data/ironjetpacks/recipe/iron_jetpack.json`) in the same datapack if you also want a vanilla recipe-book entry.
 
 ## License & Credits
 
