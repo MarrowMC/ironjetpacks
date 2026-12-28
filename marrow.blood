@@ -3,7 +3,7 @@
 Mod {
     id: "ironjetpacks"
     name: "Iron Jetpacks (Unofficial Marrow Port)"
-    version: "0.0.1"
+    version: "0.0.2"
     description: "Customizable FE-powered jetpacks with 14 default tiers, data-driven JSON definitions, hover and throttle controls, 3D tinted worn models, HUD gauge, upgrade crafting, and Accessories back-slot support. Unofficial Marrow port of BlakeBr0/IronJetpacks (26.1.2-9.0.4)."
     side: .Both
     sdk: "^0.3.17"

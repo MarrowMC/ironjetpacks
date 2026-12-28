@@ -6,7 +6,7 @@ An **unofficial, clean-room Marrow port** of [BlakeBr0/IronJetpacks](https://git
 
 > **Disclaimer:** This project is not made by, endorsed by, or affiliated with BlakeBr0 or upstream contributors.
 >
-> **Status:** `v0.0.1` pre-release (`96/97` parity rows done, `1` N/A `ControllableCompat`, `0` blocked; see [`PARITY.md`](PARITY.md)). Requires Marrow `v0.3.9+` (post-`v0.3.8` `4eb2cc77`, PR #753, `SDK_SCHEMA_HASH = 0xD3C57E9CAAD9DFEF`).
+> **Status:** `v0.0.2` pre-release (`96/97` parity rows done, `1` N/A `ControllableCompat`, `0` blocked; see [`PARITY.md`](PARITY.md)). Requires Marrow `v0.3.17+`.
 
 ## Features
 
