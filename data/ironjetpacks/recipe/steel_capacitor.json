@@ -1,5 +1,11 @@
 {
   "type": "marrow:custom_crafting",
+  "marrow:conditions": [
+    {
+      "type": "marrow:tag_not_empty",
+      "tag": "c:ingots/steel"
+    }
+  ],
   "id": "ironjetpacks:steel_capacitor",
   "category": "misc",
   "group": "ironjetpacks:capacitors",

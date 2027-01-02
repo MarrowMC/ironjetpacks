@@ -1,5 +1,11 @@
 {
   "type": "marrow:custom_crafting",
+  "marrow:conditions": [
+    {
+      "type": "marrow:tag_not_empty",
+      "tag": "c:ingots/electrum"
+    }
+  ],
   "id": "ironjetpacks:electrum_cell",
   "category": "misc",
   "group": "ironjetpacks:cells",
